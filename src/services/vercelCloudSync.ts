@@ -50,11 +50,14 @@ class VercelCloudSyncService {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      // Instant check on tab focus or visibility change (0 ms latency)
-      window.addEventListener('focus', () => this.fetchFromCloud());
+      // Instant check on tab focus, visibility, reconnect, or native mobile resume (0 ms latency)
+      window.addEventListener('focus', () => this.fetchFromCloud(true));
+      window.addEventListener('online', () => this.fetchFromCloud(true));
+      window.addEventListener('pageshow', () => this.fetchFromCloud(true));
+      document.addEventListener('resume', () => this.fetchFromCloud(true));
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-          this.fetchFromCloud();
+          this.fetchFromCloud(true);
         }
       });
     }
@@ -92,17 +95,17 @@ class VercelCloudSyncService {
     }
 
     if (!this.pollingInterval && typeof window !== 'undefined') {
-      // Immediate fetch on mount
-      this.fetchFromCloud();
+      // Immediate full fetch on mount
+      this.fetchFromCloud(true);
 
-      // Balanced 15s polling for fast sync between PC & Mobile while staying well within free cloud quotas
+      // Fast 3.5s D1 delta-polling (`?since=...` returns ~40 bytes when unchanged, instant sync when changed)
       this.pollingInterval = setInterval(() => {
-        if (typeof document !== 'undefined' && !document.hidden) {
-          this.fetchFromCloud();
+        if (typeof document === 'undefined' || !document.hidden) {
+          this.fetchFromCloud(false);
         }
-      }, 15000);
+      }, 3500);
     } else {
-      this.fetchFromCloud();
+      this.fetchFromCloud(true);
     }
 
     return () => {
@@ -114,67 +117,79 @@ class VercelCloudSyncService {
     };
   }
 
+  private async applyIncomingPayload(data: CloudSyncPayload, notifyEvenIfSameTimestamp = false): Promise<void> {
+    if (!data) return;
+    this.lastPayload = data;
+    this.hasFetchedOnce = true;
+
+    // Authoritative Tombstones Synchronization across all devices
+    if (data.tombstones) {
+      try {
+        const { taskService } = await import('./taskService');
+        const { audioStorageService } = await import('./audioStorageService');
+        const { dailySystemService } = await import('./dailySystemService');
+        if (Array.isArray(data.tombstones.taskIds)) taskService.markMultipleTasksDeleted(data.tombstones.taskIds);
+        if (Array.isArray(data.tombstones.employeeIds)) taskService.markMultipleEmployeesDeleted(data.tombstones.employeeIds);
+        if (Array.isArray(data.tombstones.scheduledIds)) audioStorageService.markMultipleScheduledDeleted(data.tombstones.scheduledIds);
+        if (Array.isArray(data.tombstones.mediaIds)) audioStorageService.markMultipleMediaDeleted(data.tombstones.mediaIds);
+        if (Array.isArray(data.tombstones.habitIds)) dailySystemService.markMultipleHabitsDeleted(data.tombstones.habitIds);
+      } catch (tombErr) {
+        console.warn('Failed to apply cloud tombstones:', tombErr);
+      }
+    }
+
+    // Sync Athkar State
+    if (data.athkar) {
+      try {
+        const { athkarStorageService } = await import('./athkarStorageService');
+        athkarStorageService.importState(data.athkar);
+      } catch (athkarErr) {
+        console.warn('Failed to apply cloud athkar:', athkarErr);
+      }
+    }
+
+    // Update Native Filesystem Vault for offline survival across updates
+    try {
+      const { appPersistenceService } = await import('./appPersistenceService');
+      appPersistenceService.triggerSave('cloud_fetch');
+    } catch {}
+
+    if (data.updatedAt && (notifyEvenIfSameTimestamp || data.updatedAt !== this.lastKnownUpdate)) {
+      this.lastKnownUpdate = data.updatedAt;
+      this.listeners.forEach((cb) => {
+        try {
+          cb(data);
+        } catch (e) {
+          console.warn('Error in cloud sync listener:', e);
+        }
+      });
+    }
+  }
+
   /**
-   * Fetch current cloud state from Vercel with zero-CORS-preflight clean GET
+   * Fetch current cloud state from Cloudflare D1 with zero-CORS-preflight clean GET
    */
-  public async fetchFromCloud(): Promise<CloudSyncPayload | null> {
-    if (this.isFetching) return null;
+  public async fetchFromCloud(forceFull = false): Promise<CloudSyncPayload | null> {
+    if (this.isFetching) return this.lastPayload;
     this.isFetching = true;
 
     try {
-      // Pure GET request with query-param timestamp: Avoids any custom headers to prevent CORS preflight blocks
-      const res = await fetch(getApiUrl(`/api/sync?t=${Date.now()}`));
+      const sinceParam = !forceFull && this.lastKnownUpdate ? `&since=${encodeURIComponent(this.lastKnownUpdate)}` : '';
+      const res = await fetch(getApiUrl(`/api/sync?t=${Date.now()}${sinceParam}`), {
+        cache: 'no-store',
+      });
 
       this.isFetching = false;
       if (!res.ok) return null;
 
-      const data: CloudSyncPayload = await res.json();
-      this.lastPayload = data;
-      this.hasFetchedOnce = true;
-
-      // Authoritative Tombstones Synchronization across all devices
-      if (data && data.tombstones) {
-        try {
-          const { taskService } = await import('./taskService');
-          const { audioStorageService } = await import('./audioStorageService');
-          const { dailySystemService } = await import('./dailySystemService');
-          if (Array.isArray(data.tombstones.taskIds)) taskService.markMultipleTasksDeleted(data.tombstones.taskIds);
-          if (Array.isArray(data.tombstones.employeeIds)) taskService.markMultipleEmployeesDeleted(data.tombstones.employeeIds);
-          if (Array.isArray(data.tombstones.scheduledIds)) audioStorageService.markMultipleScheduledDeleted(data.tombstones.scheduledIds);
-          if (Array.isArray(data.tombstones.mediaIds)) audioStorageService.markMultipleMediaDeleted(data.tombstones.mediaIds);
-          if (Array.isArray(data.tombstones.habitIds)) dailySystemService.markMultipleHabitsDeleted(data.tombstones.habitIds);
-        } catch (tombErr) {
-          console.warn('Failed to apply cloud tombstones:', tombErr);
-        }
+      const raw: any = await res.json();
+      if (raw && raw.unchanged) {
+        this.hasFetchedOnce = true;
+        return this.lastPayload;
       }
 
-      // Sync Athkar State
-      if (data && data.athkar) {
-        try {
-          const { athkarStorageService } = await import('./athkarStorageService');
-          athkarStorageService.importState(data.athkar);
-        } catch (athkarErr) {
-          console.warn('Failed to apply cloud athkar:', athkarErr);
-        }
-      }
-
-      // Update Native Filesystem Vault for offline survival across updates
-      try {
-        const { appPersistenceService } = await import('./appPersistenceService');
-        appPersistenceService.triggerSave('cloud_fetch');
-      } catch {}
-
-      if (data && data.updatedAt && data.updatedAt !== this.lastKnownUpdate) {
-        this.lastKnownUpdate = data.updatedAt;
-        this.listeners.forEach((cb) => {
-          try {
-            cb(data);
-          } catch (e) {
-            console.warn('Error in cloud sync listener:', e);
-          }
-        });
-      }
-
+      const data: CloudSyncPayload = raw;
+      await this.applyIncomingPayload(data, forceFull && !this.lastPayload);
       return data;
     } catch (err) {
       this.isFetching = false;
@@ -226,7 +241,11 @@ class VercelCloudSyncService {
       if (!res.ok) return false;
 
       const result = await res.json();
-      if (result.updatedAt) {
+      if (result && result.data) {
+        // Apply merged cloud response immediately so any tasks created on another device
+        // right before this push are never missed!
+        await this.applyIncomingPayload(result.data, true);
+      } else if (result.updatedAt) {
         this.lastKnownUpdate = result.updatedAt;
       }
 

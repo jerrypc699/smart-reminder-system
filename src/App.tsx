@@ -197,10 +197,15 @@ export function App() {
       appPersistenceService.triggerSave('tasks_changed');
     });
 
-    // 2. Initial background scan & upload of any un-uploaded local media
-    const initialSyncTimer = setTimeout(() => {
-      vercelCloudSync.syncAllLocalToCloud().catch(console.warn);
-    }, 1500);
+    // 2. Initial pull from cloud first, then background upload of any local unsynced tasks/media
+    const initialSyncTimer = setTimeout(async () => {
+      try {
+        await vercelCloudSync.fetchFromCloud(true);
+        await vercelCloudSync.syncAllLocalToCloud();
+      } catch (err) {
+        console.warn(err);
+      }
+    }, 800);
 
     // 3. Subscribe to authoritative real-time cloud updates
     const unsubCloud = vercelCloudSync.subscribe((cloudData) => {
@@ -246,7 +251,7 @@ export function App() {
         athkarStorageService.importState(cloudData.athkar);
       }
       if (cloudData.whatsappSettings) {
-        whatsappService.saveSettings(cloudData.whatsappSettings);
+        whatsappService.saveSettings(cloudData.whatsappSettings, true);
         setWhatsappSettings(cloudData.whatsappSettings);
         whatsappService.syncNativeWhatsAppAlarms(taskService.getTasks()).catch(console.warn);
       }
@@ -327,7 +332,7 @@ export function App() {
           dailySystemService.mergeFromCloud(data);
         }
         if (key === 'whatsapp_settings' && data) {
-          whatsappService.saveSettings(data);
+          whatsappService.saveSettings(data, true);
           setWhatsappSettings(data);
         }
       },
@@ -340,7 +345,7 @@ export function App() {
     setIsManualSyncing(true);
     try {
       // 1. Fetch latest state from central cloud first
-      const freshCloud = await vercelCloudSync.fetchFromCloud();
+      const freshCloud = await vercelCloudSync.fetchFromCloud(true);
       if (freshCloud) {
         if (freshCloud.tasks && Array.isArray(freshCloud.tasks)) {
           const merged = taskService.mergeTasksWithCloud(freshCloud.tasks);
@@ -357,7 +362,7 @@ export function App() {
           dailySystemService.mergeFromCloud(freshCloud.dailySystem);
         }
         if (freshCloud.whatsappSettings) {
-          whatsappService.saveSettings(freshCloud.whatsappSettings);
+          whatsappService.saveSettings(freshCloud.whatsappSettings, true);
           setWhatsappSettings(freshCloud.whatsappSettings);
         }
       }
@@ -1596,8 +1601,9 @@ export function App() {
   };
 
   const handleUpdateTask = (taskId: string, updates: Partial<Task>) => {
+    const nowIso = new Date().toISOString();
     setTasks((prev) => {
-      const updated = prev.map((t) => (t.id === taskId ? { ...t, ...updates } : t));
+      const updated = prev.map((t) => (t.id === taskId ? { ...t, ...updates, updatedAt: nowIso } : t));
       taskService.saveTasks(updated);
       syncCurrentStateToCloud(updated);
       NativeAlarmService.scheduleTasks(updated).catch(console.warn);
@@ -1615,9 +1621,10 @@ export function App() {
     });
   };
 
-  const handleToggleTask = (taskId: string) => {
+    const handleToggleTask = (taskId: string) => {
     setTasks((prev) => {
       let isCompleted = false;
+      const nowIso = new Date().toISOString();
       const updated = prev.map((t) => {
         if (t.id === taskId) {
           const nextStatus: TaskStatus = t.status === 'completed' ? 'pending' : 'completed';
@@ -1625,9 +1632,10 @@ export function App() {
           return {
             ...t,
             status: nextStatus,
-            completedAt: isCompleted ? new Date().toISOString() : undefined,
+            completedAt: isCompleted ? nowIso : undefined,
             isArchived: isCompleted,
-            archivedAt: isCompleted ? new Date().toISOString() : undefined,
+            archivedAt: isCompleted ? nowIso : undefined,
+            updatedAt: nowIso,
           };
         }
         return t;

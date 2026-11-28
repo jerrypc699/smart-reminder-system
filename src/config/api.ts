@@ -9,13 +9,7 @@ export function getApiUrl(path: string): string {
   }
   if (typeof window !== 'undefined') {
     const origin = window.location.origin;
-    if (
-      origin.includes('localhost') || 
-      origin.includes('127.0.0.1') || 
-      origin.includes('github.io') ||
-      origin.startsWith('capacitor://') || 
-      origin.startsWith('file://')
-    ) {
+    if (origin !== REMOTE_API_ORIGIN) {
       return `${REMOTE_API_ORIGIN}${cleanPath}`;
     }
   }

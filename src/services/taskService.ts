@@ -219,9 +219,16 @@ export class TaskService {
     }, 400);
   }
 
+  private getTimestamp(item?: { updatedAt?: string; completedAt?: string; createdAt?: string }): number {
+    if (!item) return 0;
+    const ts = Date.parse(item.updatedAt || item.completedAt || item.createdAt || '');
+    return Number.isFinite(ts) ? ts : 0;
+  }
+
   /**
    * Smart merge incoming cloud tasks with local state.
-   * NEVER blows away locally created tasks that haven't synced yet.
+   * Uses modification timestamps so edits/completions on Web or App always win,
+   * while preserving newly created local tasks that haven't synced yet.
    */
   public mergeTasksWithCloud(cloudTasks: Task[]): Task[] {
     const deletedIds = new Set(this.getDeletedTaskIds());
@@ -237,25 +244,28 @@ export class TaskService {
       }
     }
 
-    // 2. Overlay non-deleted local tasks (preserve newly created tasks not yet in cloud)
+    // 2. Merge non-deleted local tasks using newest timestamp
     for (const local of localTasks) {
       if (local && local.id && !deletedIds.has(local.id)) {
         if (!map.has(local.id)) {
           map.set(local.id, local);
         } else {
           const remote = map.get(local.id)!;
-          map.set(local.id, {
-            ...remote,
-            ...local,
-            status: local.status === 'completed' || remote.status === 'completed'
-              ? 'completed'
-              : (local.status || remote.status),
-          });
+          const localTs = this.getTimestamp(local);
+          const remoteTs = this.getTimestamp(remote);
+          if (localTs > remoteTs) {
+            map.set(local.id, { ...remote, ...local });
+          } else {
+            map.set(local.id, { ...local, ...remote });
+          }
         }
       }
     }
 
-    const merged = Array.from(map.values());
+    // Sort newest created first for consistent ordering across Web and App
+    const merged = Array.from(map.values()).sort(
+      (a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0)
+    );
     this.saveTasks(merged, true);
     return merged;
   }
@@ -278,14 +288,16 @@ export class TaskService {
       }
     }
 
-    // 2. Overlay non-deleted local employees (preserve newly created employees)
+    // 2. Merge non-deleted local employees using newest timestamp
     for (const local of localEmployees) {
       if (local && local.id && !deletedIds.has(local.id)) {
         if (!map.has(local.id)) {
           map.set(local.id, local);
         } else {
           const remote = map.get(local.id)!;
-          map.set(local.id, { ...remote, ...local });
+          const localTs = this.getTimestamp(local);
+          const remoteTs = this.getTimestamp(remote);
+          map.set(local.id, localTs > remoteTs ? { ...remote, ...local } : { ...local, ...remote });
         }
       }
     }
@@ -389,11 +401,13 @@ export class TaskService {
    */
   public addTask(taskData: Omit<Task, 'id' | 'createdAt' | 'status'>): Task {
     const tasks = this.getTasks();
+    const nowIso = new Date().toISOString();
     const newTask: Task = {
       ...taskData,
       id: `task-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     tasks.unshift(newTask);
     this.saveTasks(tasks);
@@ -407,9 +421,10 @@ export class TaskService {
    * Update task
    */
   public updateTask(taskId: string, updates: Partial<Task>): Task[] {
+    const nowIso = new Date().toISOString();
     const tasks = this.getTasks().map((t) => {
       if (t.id === taskId) {
-        return { ...t, ...updates };
+        return { ...t, ...updates, updatedAt: nowIso };
       }
       return t;
     });
@@ -423,6 +438,7 @@ export class TaskService {
   public toggleTaskStatus(taskId: string): { tasks: Task[]; completed: boolean } {
     const tasks = this.getTasks();
     let completed = false;
+    const nowIso = new Date().toISOString();
 
     const updated: Task[] = tasks.map((t) => {
       if (t.id === taskId) {
@@ -431,7 +447,8 @@ export class TaskService {
         return {
           ...t,
           status: nextStatus,
-          completedAt: completed ? new Date().toISOString() : undefined,
+          completedAt: completed ? nowIso : undefined,
+          updatedAt: nowIso,
         };
       }
       return t;
@@ -560,10 +577,12 @@ export class TaskService {
    */
   public addEmployee(data: Omit<Employee, 'id' | 'createdAt'>): Employee {
     const list = this.getEmployees();
+    const nowIso = new Date().toISOString();
     const newEmp: Employee = {
       ...data,
       id: `emp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
     list.unshift(newEmp);
     this.saveEmployees(list);
@@ -582,9 +601,10 @@ export class TaskService {
    * Update employee profile
    */
   public updateEmployee(id: string, updates: Partial<Employee>): Employee[] {
+    const nowIso = new Date().toISOString();
     const list = this.getEmployees().map((emp) => {
       if (emp.id === id) {
-        return { ...emp, ...updates };
+        return { ...emp, ...updates, updatedAt: nowIso };
       }
       return emp;
     });

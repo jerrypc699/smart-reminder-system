@@ -40,6 +40,97 @@ const MIME_BY_EXT = {
   zip: 'application/zip',
 };
 
+let d1SchemaReady = false;
+
+async function ensureD1Schema(env) {
+  if (d1SchemaReady || !env.SMART_REMINDER_DB) return;
+  await env.SMART_REMINDER_DB.batch([
+    env.SMART_REMINDER_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS sync_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    ),
+    env.SMART_REMINDER_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS media_meta (media_id TEXT PRIMARY KEY, content_type TEXT NOT NULL, filename TEXT NOT NULL, size INTEGER NOT NULL, created_at TEXT NOT NULL)'
+    ),
+    env.SMART_REMINDER_DB.prepare(
+      'CREATE TABLE IF NOT EXISTS media_chunks (media_id TEXT NOT NULL, chunk_idx INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (media_id, chunk_idx))'
+    ),
+  ]);
+  d1SchemaReady = true;
+}
+
+async function readStoreJson(env, key) {
+  if (env.SMART_REMINDER_DB) {
+    await ensureD1Schema(env);
+    const row = await env.SMART_REMINDER_DB.prepare('SELECT value FROM sync_store WHERE key = ?')
+      .bind(key)
+      .first();
+    if (row && row.value) {
+      try {
+        return JSON.parse(row.value);
+      } catch {}
+    }
+  }
+  if (env.SMART_REMINDER_KV) {
+    const kvData = await env.SMART_REMINDER_KV.get(key, { type: 'json' });
+    if (kvData && env.SMART_REMINDER_DB) {
+      await env.SMART_REMINDER_DB.prepare(
+        'INSERT OR REPLACE INTO sync_store (key, value, updated_at) VALUES (?, ?, ?)'
+      )
+        .bind(key, JSON.stringify(kvData), kvData.updatedAt || new Date().toISOString())
+        .run()
+        .catch(() => {});
+    }
+    return kvData;
+  }
+  return null;
+}
+
+async function readStoreUpdatedAt(env, key) {
+  if (env.SMART_REMINDER_DB) {
+    await ensureD1Schema(env);
+    const row = await env.SMART_REMINDER_DB.prepare('SELECT updated_at FROM sync_store WHERE key = ?')
+      .bind(key)
+      .first();
+    if (row && row.updated_at) return row.updated_at;
+  }
+  return null;
+}
+
+async function writeStoreJson(env, key, data) {
+  const updatedAt = data?.updatedAt || new Date().toISOString();
+  const serialized = JSON.stringify(data);
+  if (env.SMART_REMINDER_DB) {
+    await ensureD1Schema(env);
+    await env.SMART_REMINDER_DB.prepare(
+      'INSERT OR REPLACE INTO sync_store (key, value, updated_at) VALUES (?, ?, ?)'
+    )
+      .bind(key, serialized, updatedAt)
+      .run();
+    return 'cloudflare-d1';
+  }
+  if (env.SMART_REMINDER_KV) {
+    await env.SMART_REMINDER_KV.put(key, serialized);
+    return 'cloudflare-kv';
+  }
+  throw new Error('No storage binding available');
+}
+
+function uint8ToBase64(bytes) {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -72,6 +163,7 @@ function getSeedState() {
         status: 'pending',
         repeat: 'none',
         createdAt: now,
+        updatedAt: now,
       },
     ],
     employees: [
@@ -85,6 +177,7 @@ function getSeedState() {
         email: 'ahmed@smartreminder.clinic',
         notes: 'مسؤول الأنظمة التقنية وجداول الاجتماعات والتقارير التنفيذية.',
         createdAt: now,
+        updatedAt: now,
       },
     ],
     scheduledMedia: [],
@@ -95,6 +188,12 @@ function getSeedState() {
     updatedAt: now,
     seeded: true,
   };
+}
+
+function getItemTimestamp(item) {
+  if (!item) return 0;
+  const ts = Date.parse(item.updatedAt || item.completedAt || item.createdAt || '');
+  return Number.isFinite(ts) ? ts : 0;
 }
 
 function mergeItemsById(existingList = [], incomingList = [], deletedIds = []) {
@@ -111,18 +210,43 @@ function mergeItemsById(existingList = [], incomingList = [], deletedIds = []) {
     for (const item of incomingList) {
       if (item && item.id && !deletedSet.has(item.id)) {
         const prev = map.get(item.id);
-        map.set(item.id, prev ? { ...prev, ...item } : item);
+        if (!prev) {
+          map.set(item.id, item);
+        } else {
+          const prevTs = getItemTimestamp(prev);
+          const incTs = getItemTimestamp(item);
+          if (prevTs > incTs) {
+            map.set(item.id, { ...item, ...prev });
+          } else {
+            map.set(item.id, { ...prev, ...item });
+          }
+        }
       }
     }
   }
   return Array.from(map.values());
 }
 
+function canonicalComparable(obj) {
+  if (!obj) return '';
+  const { updatedAt, sourceDevice, deletedTaskIds, deletedEmployeeIds, deletedScheduledIds, deletedHabitIds, deletedMediaIds, forceWipe, ...rest } = obj;
+  return JSON.stringify(rest);
+}
+
 async function handleSync(request, env) {
   if (request.method === 'GET') {
     const url = new URL(request.url);
+    const since = url.searchParams.get('since');
     const forceSeed = url.searchParams.get('seed') === '1' || url.searchParams.get('seed') === 'true';
-    let data = await env.SMART_REMINDER_KV.get(STATE_KEY, { type: 'json' });
+
+    if (since && !forceSeed) {
+      const currentUpdatedAt = await readStoreUpdatedAt(env, STATE_KEY);
+      if (currentUpdatedAt && currentUpdatedAt === since) {
+        return jsonResponse({ unchanged: true, updatedAt: currentUpdatedAt });
+      }
+    }
+
+    let data = await readStoreJson(env, STATE_KEY);
 
     const tombstones = data?.tombstones || {
       taskIds: [],
@@ -138,7 +262,7 @@ async function handleSync(request, env) {
 
     if ((!data && !hasTombstones) || forceSeed) {
       data = getSeedState();
-      await env.SMART_REMINDER_KV.put(STATE_KEY, JSON.stringify(data));
+      await writeStoreJson(env, STATE_KEY, data);
     } else if (data) {
       const taskTomb = new Set(tombstones.taskIds || []);
       const empTomb = new Set(tombstones.employeeIds || []);
@@ -167,7 +291,7 @@ async function handleSync(request, env) {
 
   if (request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const existingData = (await env.SMART_REMINDER_KV.get(STATE_KEY, { type: 'json' })) || {};
+    const existingData = (await readStoreJson(env, STATE_KEY)) || {};
     const existingTombstones = existingData.tombstones || {
       taskIds: [],
       employeeIds: [],
@@ -259,12 +383,33 @@ async function handleSync(request, env) {
       audioSettings: body.audioSettings ?? existingData.audioSettings ?? null,
       updatedAt: new Date().toISOString(),
     };
+    delete payload.deletedTaskIds;
+    delete payload.deletedEmployeeIds;
+    delete payload.deletedScheduledIds;
+    delete payload.deletedHabitIds;
+    delete payload.deletedMediaIds;
+    delete payload.forceWipe;
 
-    await env.SMART_REMINDER_KV.put(STATE_KEY, JSON.stringify(payload));
+    // Avoid unnecessary writes & ping-pong timestamp churn if canonical data did not change
+    if (existingData.updatedAt && canonicalComparable(existingData) === canonicalComparable(payload)) {
+      payload.updatedAt = existingData.updatedAt;
+      return jsonResponse({
+        success: true,
+        unchanged: true,
+        platform: env.SMART_REMINDER_DB ? 'cloudflare-d1' : 'cloudflare-kv',
+        updatedAt: existingData.updatedAt,
+        tasksCount: payload.tasks.length,
+        employeesCount: payload.employees.length,
+        scheduledCount: payload.scheduledMedia.length,
+        data: payload,
+      });
+    }
+
+    const platform = await writeStoreJson(env, STATE_KEY, payload);
 
     return jsonResponse({
       success: true,
-      platform: 'cloudflare-kv',
+      platform,
       updatedAt: payload.updatedAt,
       tasksCount: payload.tasks.length,
       employeesCount: payload.employees.length,
@@ -317,9 +462,37 @@ async function handleUpload(request, env) {
 
   const safeExt = ext || 'bin';
   const mediaId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
-  await env.SMART_REMINDER_KV.put(`media:${mediaId}`, buf, {
-    metadata: { contentType: mime, filename: rawFilename, size: buf.byteLength },
-  });
+
+  let storedInKv = false;
+  if (env.SMART_REMINDER_KV) {
+    try {
+      await env.SMART_REMINDER_KV.put(`media:${mediaId}`, buf, {
+        metadata: { contentType: mime, filename: rawFilename, size: buf.byteLength },
+      });
+      storedInKv = true;
+    } catch {}
+  }
+
+  if (!storedInKv && env.SMART_REMINDER_DB) {
+    await ensureD1Schema(env);
+    const bytes = new Uint8Array(buf);
+    const chunkSize = 512 * 1024; // 512 KB binary (~683 KB base64, well under D1 1 MB statement limit)
+    const statements = [
+      env.SMART_REMINDER_DB.prepare(
+        'INSERT OR REPLACE INTO media_meta (media_id, content_type, filename, size, created_at) VALUES (?, ?, ?, ?, ?)'
+      ).bind(mediaId, mime, rawFilename, bytes.byteLength, new Date().toISOString()),
+    ];
+    let idx = 0;
+    for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+      const slice = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength));
+      statements.push(
+        env.SMART_REMINDER_DB.prepare(
+          'INSERT OR REPLACE INTO media_chunks (media_id, chunk_idx, data) VALUES (?, ?, ?)'
+        ).bind(mediaId, idx++, uint8ToBase64(slice))
+      );
+    }
+    await env.SMART_REMINDER_DB.batch(statements);
+  }
 
   const origin = new URL(request.url).origin;
   return jsonResponse({
@@ -330,20 +503,58 @@ async function handleUpload(request, env) {
 }
 
 async function handleGetMedia(mediaId, env) {
-  const { value, metadata } = await env.SMART_REMINDER_KV.getWithMetadata(`media:${mediaId}`, {
-    type: 'arrayBuffer',
-  });
-  if (!value) return jsonResponse({ error: 'Media not found' }, 404);
+  if (env.SMART_REMINDER_KV) {
+    const { value, metadata } = await env.SMART_REMINDER_KV.getWithMetadata(`media:${mediaId}`, {
+      type: 'arrayBuffer',
+    });
+    if (value) {
+      return new Response(value, {
+        status: 200,
+        headers: {
+          'Content-Type': metadata?.contentType || 'application/octet-stream',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Accept-Ranges': 'bytes',
+          ...CORS_HEADERS,
+        },
+      });
+    }
+  }
 
-  return new Response(value, {
-    status: 200,
-    headers: {
-      'Content-Type': metadata?.contentType || 'application/octet-stream',
-      'Cache-Control': 'public, max-age=31536000, immutable',
-      'Accept-Ranges': 'bytes',
-      ...CORS_HEADERS,
-    },
-  });
+  if (env.SMART_REMINDER_DB) {
+    await ensureD1Schema(env);
+    const meta = await env.SMART_REMINDER_DB.prepare(
+      'SELECT content_type, size FROM media_meta WHERE media_id = ?'
+    )
+      .bind(mediaId)
+      .first();
+    if (meta) {
+      const chunksRes = await env.SMART_REMINDER_DB.prepare(
+        'SELECT data FROM media_chunks WHERE media_id = ? ORDER BY chunk_idx ASC'
+      )
+        .bind(mediaId)
+        .all();
+      const rows = chunksRes?.results || [];
+      const parts = rows.map((r) => base64ToUint8(r.data));
+      const totalLen = parts.reduce((acc, p) => acc + p.byteLength, 0);
+      const full = new Uint8Array(totalLen);
+      let pos = 0;
+      for (const p of parts) {
+        full.set(p, pos);
+        pos += p.byteLength;
+      }
+      return new Response(full.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': meta.content_type || 'application/octet-stream',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Accept-Ranges': 'bytes',
+          ...CORS_HEADERS,
+        },
+      });
+    }
+  }
+
+  return jsonResponse({ error: 'Media not found' }, 404);
 }
 
 async function handlePushSubscribe(request, env) {
@@ -355,7 +566,7 @@ async function handlePushSubscribe(request, env) {
     if (!subscription || !subscription.endpoint) {
       return jsonResponse({ error: 'Invalid subscription object' }, 400);
     }
-    let subs = (await env.SMART_REMINDER_KV.get(PUSH_KEY, { type: 'json' })) || [];
+    let subs = (await readStoreJson(env, PUSH_KEY)) || [];
     const idx = subs.findIndex((s) => s.endpoint === subscription.endpoint);
     if (idx >= 0) {
       subs[idx] = { ...subscription, updatedAt: new Date().toISOString() };
@@ -363,7 +574,7 @@ async function handlePushSubscribe(request, env) {
       subs.push({ ...subscription, createdAt: new Date().toISOString() });
     }
     if (subs.length > 50) subs = subs.slice(-50);
-    await env.SMART_REMINDER_KV.put(PUSH_KEY, JSON.stringify(subs));
+    await writeStoreJson(env, PUSH_KEY, subs);
     return jsonResponse({ success: true, message: 'تم تسجيل اشتراك الإشعارات بنجاح', count: subs.length });
   }
   return jsonResponse({ error: 'Method Not Allowed' }, 405);
@@ -420,7 +631,12 @@ export default {
 
     try {
       if (pathname === '/api/health') {
-        return jsonResponse({ ok: true, platform: 'cloudflare-workers', kv: Boolean(env.SMART_REMINDER_KV) });
+        return jsonResponse({
+          ok: true,
+          platform: 'cloudflare-workers-d1',
+          d1: Boolean(env.SMART_REMINDER_DB),
+          kv: Boolean(env.SMART_REMINDER_KV),
+        });
       }
       if (pathname === '/api/sync') {
         return await handleSync(request, env);
@@ -445,4 +661,3 @@ export default {
     }
   },
 };
-

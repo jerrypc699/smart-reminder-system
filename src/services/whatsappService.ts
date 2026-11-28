@@ -273,21 +273,24 @@ class WhatsAppService {
     }
   }
 
-  public saveSettings(updates: Partial<WhatsAppGlobalSettings>): WhatsAppGlobalSettings {
+  public saveSettings(updates: Partial<WhatsAppGlobalSettings>, skipNotify = false): WhatsAppGlobalSettings {
     const current = this.getSettings();
     const merged: WhatsAppGlobalSettings = {
       ...current,
       ...updates,
       savedContacts: updates.savedContacts !== undefined ? updates.savedContacts : current.savedContacts,
     };
-    if (typeof window !== 'undefined') {
+    const isUnchanged = JSON.stringify(current) === JSON.stringify(merged);
+    if (typeof window !== 'undefined' && !isUnchanged) {
       try {
         localStorage.setItem(WHATSAPP_SETTINGS_KEY, JSON.stringify(merged));
       } catch (e) {
         console.warn('Failed to save WhatsApp settings:', e);
       }
     }
-    this.listeners.forEach((cb) => cb(merged));
+    if (!skipNotify && !isUnchanged) {
+      this.listeners.forEach((cb) => cb(merged));
+    }
     return merged;
   }
 

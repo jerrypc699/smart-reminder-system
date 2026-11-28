@@ -48,32 +48,31 @@ jobs:
         run: |
           mkdir -p Payload
           cp -r build/App.xcarchive/Products/Applications/App.app Payload/
-          zip -r DrAbdelaziz-Reminder-v1.0.57.ipa Payload
-          cp DrAbdelaziz-Reminder-v1.0.57.ipa DrAbdelaziz-Reminder.ipa
+          zip -r DrAbdelaziz-Reminder-v1.0.58.ipa Payload
+          cp DrAbdelaziz-Reminder-v1.0.58.ipa DrAbdelaziz-Reminder.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAbdelaziz-Reminder-v1.0.57.ipa
-          path: DrAbdelaziz-Reminder-v1.0.57.ipa
+          name: DrAbdelaziz-Reminder-v1.0.58.ipa
+          path: DrAbdelaziz-Reminder-v1.0.58.ipa
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release v1.0.57
+      - name: Attach IPA to GitHub Release v1.0.58
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main')
         with:
-          tag_name: v1.0.57
-          name: "Dr. Abdelaziz Smart Reminder App v1.0.57"
+          tag_name: v1.0.58
+          name: "Dr. Abdelaziz Smart Reminder App v1.0.58"
           body: |
-            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.57
+            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.58
             
             التحديثات الجديدة:
-            - إضافة مكتبة فيديوهات متكاملة داخل «أذكاري» مع رفع وتشغيل وتعديل أسماء الفيديوهات أو إرفاق فيديو مباشرة بكل ذكر
-            - إتاحة تعديل كافة الأذكار (الأساسية والمخصصة) نصاً وعنواناً وتكراراً وفضلاً، مع إمكانية تعديل عناوين أقسام وأبواب الأذكار مباشرة
-            - إضافة محرر كامل لبطاقة التكليف الرسمية قبل إرسالها كصورة على واتساب (تعديل العنوان والموضوع والمرسل والتاريخ والتحية والمهمة والمطلوب والتوجيه والختام) مع تحديث الصورة تلقائياً
-            - إضافة القواعد والممنوعات الغذائية بتنبيه صوتي مجدول تحت «الصحة والراحة» في «نظامي» مع أمثلة جاهزة (ممنوع العيش بعد الساعة ٨ مساءً، وممنوع السكريات والحلويات) وإمكانية إضافة وتعديل أي قاعدة صحية أخرى
+            - ترقية محرك المزامنة السحابية بالكامل إلى قاعدة بيانات Cloudflare D1 فائقة السرعة بدلاً من KV لضمان عدم توقف المزامنة اليومية مطلقاً
+            - مزامنة لحظية فورية ثنائية الاتجاه (خلال أقل من 3.5 ثانية وعند فتح التطبيق أو المتصفح) بين الويب وتطبيق الهاتف
+            - إصلاح دمج التعديلات وحالة الإنجاز بالتوقيت الزمني الدقيق ومنع حلقات الكتابة المتكررة
           files: |
-            DrAbdelaziz-Reminder-v1.0.57.ipa
+            DrAbdelaziz-Reminder-v1.0.58.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -85,7 +84,7 @@ jobs:
           tag_name: latest
           name: "Dr. Abdelaziz Smart Reminder App (Latest)"
           files: |
-            DrAbdelaziz-Reminder-v1.0.57.ipa
+            DrAbdelaziz-Reminder-v1.0.58.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

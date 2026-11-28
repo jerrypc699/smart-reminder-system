@@ -28,6 +28,7 @@ export interface Employee {
   avatar?: string;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface WhatsAppSavedContact {
@@ -96,6 +97,7 @@ export interface Task {
   status: TaskStatus;
   repeat: TaskRepeat;
   createdAt: string;
+  updatedAt?: string;
   completedAt?: string;
   snoozeUntil?: string; // ISO string
   lastRemindedAt?: string;

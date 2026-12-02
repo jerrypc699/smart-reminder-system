@@ -48,31 +48,31 @@ jobs:
         run: |
           mkdir -p Payload
           cp -r build/App.xcarchive/Products/Applications/App.app Payload/
-          zip -r DrAbdelaziz-Reminder-v1.0.58.ipa Payload
-          cp DrAbdelaziz-Reminder-v1.0.58.ipa DrAbdelaziz-Reminder.ipa
+          zip -r DrAbdelaziz-Reminder-v1.0.59.ipa Payload
+          cp DrAbdelaziz-Reminder-v1.0.59.ipa DrAbdelaziz-Reminder.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAbdelaziz-Reminder-v1.0.58.ipa
-          path: DrAbdelaziz-Reminder-v1.0.58.ipa
+          name: DrAbdelaziz-Reminder-v1.0.59.ipa
+          path: DrAbdelaziz-Reminder-v1.0.59.ipa
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release v1.0.58
+      - name: Attach IPA to GitHub Release v1.0.59
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main')
         with:
-          tag_name: v1.0.58
-          name: "Dr. Abdelaziz Smart Reminder App v1.0.58"
+          tag_name: v1.0.59
+          name: "Dr. Abdelaziz Smart Reminder App v1.0.59"
           body: |
-            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.58
+            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.59
             
             التحديثات الجديدة:
-            - ترقية محرك المزامنة السحابية بالكامل إلى قاعدة بيانات Cloudflare D1 فائقة السرعة بدلاً من KV لضمان عدم توقف المزامنة اليومية مطلقاً
-            - مزامنة لحظية فورية ثنائية الاتجاه (خلال أقل من 3.5 ثانية وعند فتح التطبيق أو المتصفح) بين الويب وتطبيق الهاتف
-            - إصلاح دمج التعديلات وحالة الإنجاز بالتوقيت الزمني الدقيق ومنع حلقات الكتابة المتكررة
+            - إضافة قسم «مصروفي» المتكامل لتتبع العُهد المالية للمشاريع والمهام والمصروفات والرصيد المتبقي والتسويات
+            - تفعيل الأوامر الصوتية التلقائية الذكية داخل «مصروفي» (مثل: «أنا أخدت 1000 لمشروع كذا» أو «صرفت 250 مواصلات لمهمة كذا») للتسجيل الفوري الأوتوماتيك
+            - تقارير وكشوف حساب رسمية للعُهد والمصروفات مع تصدير PDF ومشاركة فورية عبر واتساب ومزامنة سحابية لحظية عبر Cloudflare D1
           files: |
-            DrAbdelaziz-Reminder-v1.0.58.ipa
+            DrAbdelaziz-Reminder-v1.0.59.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -84,7 +84,7 @@ jobs:
           tag_name: latest
           name: "Dr. Abdelaziz Smart Reminder App (Latest)"
           files: |
-            DrAbdelaziz-Reminder-v1.0.58.ipa
+            DrAbdelaziz-Reminder-v1.0.59.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

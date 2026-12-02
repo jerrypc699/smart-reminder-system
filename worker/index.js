@@ -378,6 +378,26 @@ async function handleSync(request, env) {
       mediaLibrary: mergedMediaLibrary,
       dailySystem: mergedDailySystem,
       athkar: body.athkar ? { ...(existingData.athkar || {}), ...body.athkar } : (existingData.athkar ?? null),
+      masroufi: (() => {
+        const prevM = existingData.masroufi || null;
+        const incM = body.masroufi || null;
+        if (!prevM && !incM) return null;
+        if (body.forceWipe) {
+          return { custodies: [], transactions: [], deletedCustodyIds: [], deletedTransactionIds: [] };
+        }
+        const delCust = Array.from(
+          new Set([...(prevM?.deletedCustodyIds || []), ...(incM?.deletedCustodyIds || [])])
+        );
+        const delTx = Array.from(
+          new Set([...(prevM?.deletedTransactionIds || []), ...(incM?.deletedTransactionIds || [])])
+        );
+        return {
+          custodies: mergeItemsById(prevM?.custodies || [], incM?.custodies || [], delCust),
+          transactions: mergeItemsById(prevM?.transactions || [], incM?.transactions || [], delTx),
+          deletedCustodyIds: delCust,
+          deletedTransactionIds: delTx,
+        };
+      })(),
       whatsappSettings: body.whatsappSettings ?? existingData.whatsappSettings ?? null,
       prayerSettings: body.prayerSettings ?? existingData.prayerSettings ?? null,
       audioSettings: body.audioSettings ?? existingData.audioSettings ?? null,

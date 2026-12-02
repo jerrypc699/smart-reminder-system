@@ -6,7 +6,8 @@ import {
   Compass,
   Settings,
   Sparkles,
-  Award
+  Award,
+  Wallet
 } from 'lucide-react';
 
 interface MobileBottomNavProps {
@@ -34,6 +35,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       icon: CheckSquare,
       badge: pendingTasksCount > 0 ? pendingTasksCount : undefined,
     },
+    { id: 'masroufi', label: 'مصروفي', icon: Wallet },
     { id: 'athkar', label: 'الأذكار', icon: Sparkles },
     {
       id: 'audio_scheduler',
@@ -50,7 +52,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         aria-label="شريط التنقل السفلي للهاتف"
         className="pointer-events-auto max-w-md mx-auto mb-1.5 rounded-2xl lux-dock px-1 py-1.5"
       >
-        <div className="grid grid-cols-7 items-center">
+        <div className="grid grid-cols-8 items-center">
           {primaryTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -63,13 +65,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               >
                 <div className="relative">
                   <div
-                    className={`w-8 h-7 rounded-xl flex items-center justify-center transition-all duration-200 ${
+                    className={`w-7 h-7 rounded-xl flex items-center justify-center transition-all duration-200 ${
                       isActive
                         ? 'btn-lux-primary shadow-md'
                         : 'text-slate-400'
                     }`}
                   >
-                    <Icon className="w-[16px] h-[16px]" strokeWidth={isActive ? 2.1 : 1.75} />
+                    <Icon className="w-[15px] h-[15px]" strokeWidth={isActive ? 2.1 : 1.75} />
                   </div>
                   {tab.badge !== undefined && (
                     <span className="absolute -top-1 -right-1.5 flex h-3.5 min-w-[14px] px-1 items-center justify-center rounded-full bg-[#C59014] text-[9px] font-black text-white ring-2 ring-white tabular-nums">
@@ -78,7 +80,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   )}
                 </div>
                 <span
-                  className={`text-[9.5px] mt-1 tracking-tight leading-none truncate max-w-full ${
+                  className={`text-[8.8px] mt-1 tracking-tight leading-none truncate max-w-full ${
                     isActive ? 'font-extrabold text-[var(--lux-accent)]' : 'font-semibold text-slate-400'
                   }`}
                 >

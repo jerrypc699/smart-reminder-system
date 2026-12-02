@@ -112,6 +112,62 @@ export interface Task {
   assignees?: WhatsAppRecipient[];
 }
 
+export type MasroufiCategory =
+  | 'project'
+  | 'task'
+  | 'transport'
+  | 'supplies'
+  | 'hospitality'
+  | 'maintenance'
+  | 'official'
+  | 'clinic'
+  | 'other';
+
+export type MasroufiTransactionType = 'custody_in' | 'expense' | 'topup' | 'return_settlement';
+
+export interface CustodyRecord {
+  id: string;
+  title: string;
+  amount: number; // Initial + top-ups total received
+  initialAmount: number;
+  currency: string;
+  source?: string;
+  linkedTaskId?: string;
+  linkedTaskTitle?: string;
+  status: 'active' | 'settled';
+  date: string; // YYYY-MM-DD
+  settledAt?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MasroufiTransaction {
+  id: string;
+  type: MasroufiTransactionType;
+  custodyId?: string;
+  projectOrTaskName: string;
+  linkedTaskId?: string;
+  title: string;
+  amount: number;
+  category: MasroufiCategory;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:mm
+  notes?: string;
+  createdViaVoice?: boolean;
+  rawVoiceText?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MasroufiCloudState {
+  custodies: CustodyRecord[];
+  transactions: MasroufiTransaction[];
+  deletedCustodyIds?: string[];
+  deletedTransactionIds?: string[];
+  updatedAt?: string;
+}
+
 export interface StoredMediaMeta {
   id: string;
   name: string;

@@ -13,12 +13,14 @@ import {
   Award,
   ArrowLeft,
   Film,
-  MessageCircle
+  MessageCircle,
+  Wallet
 } from 'lucide-react';
 import { Task, PrayerInfo, PrayerSettings, TaskPriority, TaskCategory } from '../types';
 import { audioService } from '../services/audioService';
 import { VoiceTaskModal } from './VoiceTaskModal';
 import { dailySystemService, calculateScore, isMinDay, formatDateKey } from '../services/dailySystemService';
+import { masroufiService } from '../services/masroufiService';
 
 interface DashboardProps {
   prayerTimes: PrayerInfo[];
@@ -87,6 +89,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const dailySettings = dailySystemService.getSettings();
   const dailyScore = calculateScore(todayRecord, dailySettings);
   const minMet = isMinDay(todayRecord, dailySettings);
+  const masroufiReport = masroufiService.getReport();
 
   // Unified schedule for today (Prayers + Tasks)
   const timelineItems = [
@@ -363,6 +366,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                 </div>
                 <ArrowLeft className="w-4 h-4 text-emerald-400 group-hover:-translate-x-1 transition-transform shrink-0" strokeWidth={1.75} />
+              </button>
+
+              {/* Masroufi (Custody & Expenses) Shortcut */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('masroufi')}
+                className="w-full p-3 rounded-2xl lux-card-gold hover:brightness-105 flex items-center justify-between transition-all cursor-pointer group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="icon-squircle-gold w-10 h-10 shrink-0">
+                    <Wallet className="w-4 h-4" strokeWidth={1.9} />
+                  </div>
+                  <div className="text-right min-w-0">
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <span>مصروفي (العُهد والمصروفات)</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 block truncate mt-0.5 tabular-nums">
+                      متبقي العُهد: {Math.abs(masroufiReport.netBalance).toLocaleString('en-US')} ج.م • أوامر صوتية 🎙️
+                    </span>
+                  </div>
+                </div>
+                <ArrowLeft className="w-4 h-4 text-amber-400 group-hover:-translate-x-1 transition-transform shrink-0" strokeWidth={1.75} />
               </button>
             </div>
           </div>

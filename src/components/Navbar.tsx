@@ -16,7 +16,8 @@ import {
   Award,
   MapPin,
   Sun,
-  Moon
+  Moon,
+  Wallet
 } from 'lucide-react';
 import { PrayerSettings, AudioSettings } from '../types';
 import { APP_SHORT_LABEL } from '../constants/version';
@@ -91,6 +92,11 @@ export const Navbar: React.FC<NavbarProps> = ({
       label: 'مهام العمل',
       icon: CheckSquare,
       badge: pendingTasksCount > 0 ? pendingTasksCount : undefined,
+    },
+    {
+      id: 'masroufi',
+      label: 'مصروفي',
+      icon: Wallet,
     },
     {
       id: 'audio_scheduler',

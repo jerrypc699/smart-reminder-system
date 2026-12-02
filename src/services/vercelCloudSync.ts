@@ -1,4 +1,4 @@
-import { Task, Employee, ScheduledMedia, PrayerSettings, AudioSettings, StoredMediaMeta, WhatsAppGlobalSettings } from '../types';
+import { Task, Employee, ScheduledMedia, PrayerSettings, AudioSettings, StoredMediaMeta, WhatsAppGlobalSettings, MasroufiCloudState } from '../types';
 import { upload } from '@vercel/blob/client';
 import { getApiUrl } from '../config/api';
 
@@ -12,6 +12,7 @@ export interface CloudSyncPayload {
   whatsappSettings?: WhatsAppGlobalSettings;
   dailySystem?: any;
   athkar?: any;
+  masroufi?: MasroufiCloudState;
   updatedAt?: string;
   sourceDevice?: string;
   deletedTaskIds?: string[];
@@ -148,6 +149,16 @@ class VercelCloudSyncService {
       }
     }
 
+    // Sync Masroufi (Custody & Expenses) State
+    if (data.masroufi) {
+      try {
+        const { masroufiService } = await import('./masroufiService');
+        masroufiService.mergeFromCloud(data.masroufi);
+      } catch (masroufiErr) {
+        console.warn('Failed to apply cloud masroufi:', masroufiErr);
+      }
+    }
+
     // Update Native Filesystem Vault for offline survival across updates
     try {
       const { appPersistenceService } = await import('./appPersistenceService');
@@ -281,6 +292,7 @@ class VercelCloudSyncService {
       const { dailySystemService } = await import('./dailySystemService');
       const { athkarStorageService } = await import('./athkarStorageService');
       const { whatsappService } = await import('./whatsappService');
+      const { masroufiService } = await import('./masroufiService');
 
       const tasks = partial?.tasks || taskService.getTasks();
       const employees = partial?.employees || taskService.getEmployees();
@@ -289,6 +301,7 @@ class VercelCloudSyncService {
       const dailySystem = partial?.dailySystem || dailySystemService.exportForCloud();
       const athkar = partial?.athkar || athkarStorageService.exportState();
       const whatsappSettings = partial?.whatsappSettings || whatsappService.getSettings();
+      const masroufi = partial?.masroufi || masroufiService.exportForCloud();
 
       const deletedTaskIds = Array.from(
         new Set([...(partial?.deletedTaskIds || []), ...taskService.getDeletedTaskIds()])
@@ -313,6 +326,7 @@ class VercelCloudSyncService {
         mediaLibrary,
         dailySystem,
         athkar,
+        masroufi,
         whatsappSettings,
         prayerSettings: partial?.prayerSettings,
         audioSettings: partial?.audioSettings,
@@ -465,6 +479,7 @@ class VercelCloudSyncService {
       const { whatsappService } = await import('./whatsappService');
       const { dailySystemService } = await import('./dailySystemService');
       const { athkarStorageService } = await import('./athkarStorageService');
+      const { masroufiService } = await import('./masroufiService');
 
       const deletedTaskIds = taskService.getDeletedTaskIds();
       const deletedEmployeeIds = taskService.getDeletedEmployeeIds();
@@ -480,6 +495,7 @@ class VercelCloudSyncService {
         whatsappSettings: whatsappService.getSettings(),
         dailySystem: dailySystemService.exportForCloud(),
         athkar: athkarStorageService.exportState(),
+        masroufi: masroufiService.exportForCloud(),
         deletedTaskIds,
         deletedEmployeeIds,
         deletedScheduledIds,

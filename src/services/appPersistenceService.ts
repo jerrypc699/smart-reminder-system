@@ -9,6 +9,7 @@ import {
   WhatsAppGlobalSettings,
   PrayerSettings,
   AudioSettings,
+  MasroufiCloudState,
 } from '../types';
 
 export interface MasterVault {
@@ -22,6 +23,7 @@ export interface MasterVault {
   scheduledMedia: ScheduledMedia[];
   mediaLibrary: StoredMediaMeta[];
   athkar: any;
+  masroufi?: MasroufiCloudState;
   whatsappSettings?: WhatsAppGlobalSettings;
   prayerSettings?: PrayerSettings;
   audioSettings?: AudioSettings;
@@ -156,6 +158,7 @@ class AppPersistenceService {
     const { audioStorageService } = await import('./audioStorageService');
     const { athkarStorageService } = await import('./athkarStorageService');
     const { whatsappService } = await import('./whatsappService');
+    const { masroufiService } = await import('./masroufiService');
 
     let prayerSettings: PrayerSettings | undefined;
     let audioSettings: AudioSettings | undefined;
@@ -172,6 +175,7 @@ class AppPersistenceService {
     const scheduledMedia = audioStorageService.getScheduledMedias();
     const mediaLibrary = audioStorageService.getMetaRegistry();
     const athkar = athkarStorageService.exportState();
+    const masroufi = masroufiService.exportForCloud();
     const whatsappSettings = whatsappService.getSettings();
 
     const tombstones = {
@@ -193,6 +197,7 @@ class AppPersistenceService {
       scheduledMedia,
       mediaLibrary,
       athkar,
+      masroufi,
       whatsappSettings,
       prayerSettings,
       audioSettings,
@@ -294,9 +299,13 @@ class AppPersistenceService {
         audioStorageService.syncRemoteMetaList(vault.mediaLibrary);
       }
 
-      // 6. Restore Athkar
+      // 6. Restore Athkar & Masroufi
       if (vault.athkar) {
         athkarStorageService.importState(vault.athkar);
+      }
+      if (vault.masroufi) {
+        const { masroufiService } = await import('./masroufiService');
+        masroufiService.mergeFromCloud(vault.masroufi);
       }
 
       // 7. Restore WhatsApp Settings

@@ -3,6 +3,7 @@ import { Navbar } from './components/Navbar';
 import { Dashboard } from './components/Dashboard';
 import { PrayerTimesView } from './components/PrayerTimesView';
 import { TasksView } from './components/TasksView';
+import { MasroufiView } from './components/MasroufiView';
 import { AthkarView } from './components/AthkarView';
 import { DailySystemView } from './components/DailySystemView';
 import { SettingsView } from './components/SettingsView';
@@ -47,6 +48,7 @@ import { audioStorageService } from './services/audioStorageService';
 import { notificationService } from './services/notificationService';
 import { appPersistenceService } from './services/appPersistenceService';
 import { athkarStorageService } from './services/athkarStorageService';
+import { masroufiService } from './services/masroufiService';
 
 const PRAYER_SETTINGS_KEY = 'smart_reminder_prayer_settings_v1';
 const AUDIO_SETTINGS_KEY = 'smart_reminder_audio_settings_v1';
@@ -250,6 +252,9 @@ export function App() {
       if (cloudData.athkar) {
         athkarStorageService.importState(cloudData.athkar);
       }
+      if (cloudData.masroufi) {
+        masroufiService.mergeFromCloud(cloudData.masroufi);
+      }
       if (cloudData.whatsappSettings) {
         whatsappService.saveSettings(cloudData.whatsappSettings, true);
         setWhatsappSettings(cloudData.whatsappSettings);
@@ -360,6 +365,9 @@ export function App() {
         }
         if (freshCloud.dailySystem) {
           dailySystemService.mergeFromCloud(freshCloud.dailySystem);
+        }
+        if (freshCloud.masroufi) {
+          masroufiService.mergeFromCloud(freshCloud.masroufi);
         }
         if (freshCloud.whatsappSettings) {
           whatsappService.saveSettings(freshCloud.whatsappSettings, true);
@@ -1764,6 +1772,14 @@ export function App() {
             onToggleTask={handleToggleTask}
             onSnoozeTask={handleSnoozeTask}
             onPreviewTaskAudio={handlePreviewTaskAudio}
+          />
+        )}
+
+        {activeTab === 'masroufi' && (
+          <MasroufiView
+            tasks={tasks}
+            masterVolume={audioSettings.masterVolume}
+            enableTts={audioSettings.enableTts}
           />
         )}
 

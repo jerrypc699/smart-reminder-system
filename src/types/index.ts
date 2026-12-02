@@ -154,6 +154,7 @@ export interface MasroufiTransaction {
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
   notes?: string;
+  attachments?: TaskAttachment[];
   createdViaVoice?: boolean;
   rawVoiceText?: string;
   createdAt: string;

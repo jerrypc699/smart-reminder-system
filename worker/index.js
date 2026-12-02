@@ -227,6 +227,187 @@ function mergeItemsById(existingList = [], incomingList = [], deletedIds = []) {
   return Array.from(map.values());
 }
 
+function getEffectiveFieldTs(fieldMap, dayTs, clearTs, fieldKey, isNonDefault) {
+  const explicit = Number(fieldMap && fieldMap[fieldKey]) || 0;
+  const base = Math.max(explicit, clearTs);
+  if (base > 0) return base;
+  return isNonDefault ? Math.max(1, dayTs) : 0;
+}
+
+function mergeDailyDayRecord(existingRaw, incomingRaw, dateKey) {
+  if (!existingRaw && !incomingRaw) return null;
+  if (!existingRaw) return incomingRaw;
+  if (!incomingRaw) return existingRaw;
+
+  const a = existingRaw;
+  const b = incomingRaw;
+  const fa = a.fieldUpdatedAt && typeof a.fieldUpdatedAt === 'object' ? a.fieldUpdatedAt : {};
+  const fb = b.fieldUpdatedAt && typeof b.fieldUpdatedAt === 'object' ? b.fieldUpdatedAt : {};
+  const dayTsA = Date.parse(a.updatedAt || '') || 0;
+  const dayTsB = Date.parse(b.updatedAt || '') || 0;
+  const clearA = Number(a.clearedAt) || 0;
+  const clearB = Number(b.clearedAt) || 0;
+
+  const pick = (key, valA, valB, nonDefA, nonDefB) => {
+    const tsA = getEffectiveFieldTs(fa, dayTsA, clearA, key, nonDefA);
+    const tsB = getEffectiveFieldTs(fb, dayTsB, clearB, key, nonDefB);
+    if (tsA > tsB) return valA;
+    if (tsB > tsA) return valB;
+    return valB !== undefined ? valB : valA;
+  };
+
+  const defaultPrayers = { fajr: 0, duha: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, qiyam: 0, witr: 0, sunan: 0 };
+  const mergedPrayers = { ...defaultPrayers };
+  const prayerKeys = new Set([...Object.keys(defaultPrayers), ...Object.keys(a.prayers || {}), ...Object.keys(b.prayers || {})]);
+  for (const k of prayerKeys) {
+    const vA = Number(a.prayers?.[k]) || 0;
+    const vB = Number(b.prayers?.[k]) || 0;
+    mergedPrayers[k] = pick(`prayer:${k}`, vA, vB, vA > 0, vB > 0);
+  }
+
+  const defaultAdhkar = { sabah: false, masaa: false, nawm: false, dua: false };
+  const mergedAdhkar = { ...defaultAdhkar };
+  const adhkarKeys = new Set([...Object.keys(defaultAdhkar), ...Object.keys(a.adhkar || {}), ...Object.keys(b.adhkar || {})]);
+  for (const k of adhkarKeys) {
+    const vA = Boolean(a.adhkar?.[k]);
+    const vB = Boolean(b.adhkar?.[k]);
+    mergedAdhkar[k] = pick(`adhkar:${k}`, vA, vB, vA, vB);
+  }
+
+  const quran = pick('quran', Number(a.quran) || 0, Number(b.quran) || 0, (Number(a.quran) || 0) > 0, (Number(b.quran) || 0) > 0);
+  const sport = pick('sport', Number(a.sport) || 0, Number(b.sport) || 0, (Number(a.sport) || 0) > 0, (Number(b.sport) || 0) > 0);
+  const study = pick('study', Number(a.study) || 0, Number(b.study) || 0, (Number(a.study) || 0) > 0, (Number(b.study) || 0) > 0);
+  const sleep = pick('sleep', Number(a.sleep) || 0, Number(b.sleep) || 0, (Number(a.sleep) || 0) > 0, (Number(b.sleep) || 0) > 0);
+  const water = pick('water', Number(a.water) || 0, Number(b.water) || 0, (Number(a.water) || 0) > 0, (Number(b.water) || 0) > 0);
+  const food = pick('food', Boolean(a.food), Boolean(b.food), Boolean(a.food), Boolean(b.food));
+  const wA = typeof a.weight === 'string' ? a.weight : '';
+  const wB = typeof b.weight === 'string' ? b.weight : '';
+  const weight = pick('weight', wA, wB, wA.trim().length > 0, wB.trim().length > 0);
+
+  const notes = {
+    good: pick('note:good', a.notes?.good || '', b.notes?.good || '', Boolean(a.notes?.good?.trim()), Boolean(b.notes?.good?.trim())),
+    block: pick('note:block', a.notes?.block || '', b.notes?.block || '', Boolean(a.notes?.block?.trim()), Boolean(b.notes?.block?.trim())),
+    tomorrow: pick('note:tomorrow', a.notes?.tomorrow || '', b.notes?.tomorrow || '', Boolean(a.notes?.tomorrow?.trim()), Boolean(b.notes?.tomorrow?.trim())),
+  };
+
+  const customValues = {};
+  for (const k of new Set([...Object.keys(a.customValues || {}), ...Object.keys(b.customValues || {})])) {
+    const vA = Number(a.customValues?.[k]) || 0;
+    const vB = Number(b.customValues?.[k]) || 0;
+    customValues[k] = pick(`customVal:${k}`, vA, vB, vA > 0, vB > 0);
+  }
+
+  const customNotes = {};
+  for (const k of new Set([...Object.keys(a.customNotes || {}), ...Object.keys(b.customNotes || {})])) {
+    const vA = a.customNotes?.[k] || '';
+    const vB = b.customNotes?.[k] || '';
+    customNotes[k] = pick(`customNote:${k}`, vA, vB, vA.trim().length > 0, vB.trim().length > 0);
+  }
+
+  const habitSubTaskCompletions = {};
+  for (const hKey of new Set([...Object.keys(a.habitSubTaskCompletions || {}), ...Object.keys(b.habitSubTaskCompletions || {})])) {
+    const mapA = a.habitSubTaskCompletions?.[hKey] || {};
+    const mapB = b.habitSubTaskCompletions?.[hKey] || {};
+    const mergedSub = {};
+    for (const sId of new Set([...Object.keys(mapA), ...Object.keys(mapB)])) {
+      const vA = Boolean(mapA[sId]);
+      const vB = Boolean(mapB[sId]);
+      mergedSub[sId] = pick(`sub:${hKey}:${sId}`, vA, vB, vA, vB);
+    }
+    habitSubTaskCompletions[hKey] = mergedSub;
+  }
+
+  const listA = Array.isArray(a.dismissedTaskIds) ? a.dismissedTaskIds : [];
+  const listB = Array.isArray(b.dismissedTaskIds) ? b.dismissedTaskIds : [];
+  const mergedDismissed =
+    clearA > dayTsB ? [...listA] : clearB > dayTsA ? [...listB] : Array.from(new Set([...listA, ...listB]));
+  const dismissedSet = new Set(mergedDismissed);
+
+  const taskMap = new Map();
+  const getTaskKey = (t, idx) => t?.sourceTaskId || t?.id || `dt_${dateKey}_${idx}`;
+  (Array.isArray(a.tasks) ? a.tasks : []).forEach((t, idx) => {
+    if (!t) return;
+    const tk = getTaskKey(t, idx);
+    if (!dismissedSet.has(tk) && (!t.id || !dismissedSet.has(t.id))) taskMap.set(tk, t);
+  });
+  (Array.isArray(b.tasks) ? b.tasks : []).forEach((t, idx) => {
+    if (!t) return;
+    const tk = getTaskKey(t, idx);
+    if (dismissedSet.has(tk) || (t.id && dismissedSet.has(t.id))) return;
+    const prev = taskMap.get(tk);
+    if (!prev) {
+      const tsTaskB = Number(fb[`task:${tk}`]) || (t.sourceTaskId ? 1 : dayTsB);
+      if (clearA > 0 && tsTaskB > 0 && clearA > tsTaskB && !t.sourceTaskId) return;
+      taskMap.set(tk, t);
+    } else {
+      taskMap.set(tk, pick(`task:${tk}`, prev, t, Boolean(prev.d), Boolean(t.d)));
+    }
+  });
+
+  const mergedFieldUpdatedAt = {};
+  for (const k of new Set([...Object.keys(fa), ...Object.keys(fb)])) {
+    const maxTs = Math.max(Number(fa[k]) || 0, Number(fb[k]) || 0);
+    if (maxTs > 0) mergedFieldUpdatedAt[k] = maxTs;
+  }
+
+  const mergedClearedAt = Math.max(clearA, clearB) || undefined;
+  const maxDayTs = Math.max(dayTsA, dayTsB, mergedClearedAt || 0);
+  const mergedUpdatedAt =
+    maxDayTs > 0
+      ? dayTsA >= dayTsB && a.updatedAt
+        ? a.updatedAt
+        : b.updatedAt || new Date(maxDayTs).toISOString()
+      : undefined;
+
+  return {
+    ...a,
+    ...b,
+    date: dateKey,
+    prayers: mergedPrayers,
+    adhkar: mergedAdhkar,
+    quran,
+    sport,
+    study,
+    sleep,
+    water,
+    food,
+    weight,
+    tasks: Array.from(taskMap.values()),
+    dismissedTaskIds: mergedDismissed,
+    notes,
+    customValues,
+    customNotes,
+    habitSubTaskCompletions,
+    ...(mergedUpdatedAt ? { updatedAt: mergedUpdatedAt } : {}),
+    ...(mergedClearedAt ? { clearedAt: mergedClearedAt } : {}),
+    fieldUpdatedAt: mergedFieldUpdatedAt,
+  };
+}
+
+function mergeDailyDaysMap(existingDays = {}, incomingDays = {}) {
+  const out = {};
+  const allKeys = new Set([...Object.keys(existingDays || {}), ...Object.keys(incomingDays || {})]);
+  for (const dateKey of allKeys) {
+    out[dateKey] = mergeDailyDayRecord(existingDays?.[dateKey], incomingDays?.[dateKey], dateKey);
+  }
+  return out;
+}
+
+function mergeDailyMonthsMap(existingMonths = {}, incomingMonths = {}) {
+  const out = { ...(existingMonths || {}) };
+  for (const [mKey, incM] of Object.entries(incomingMonths || {})) {
+    const exM = out[mKey];
+    if (!exM) {
+      out[mKey] = incM;
+    } else {
+      const exTs = Date.parse(exM.updatedAt || '') || 0;
+      const incTs = Date.parse(incM?.updatedAt || '') || 0;
+      if (incTs >= exTs) out[mKey] = incM;
+    }
+  }
+  return out;
+}
+
 function canonicalComparable(obj) {
   if (!obj) return '';
   const { updatedAt, sourceDevice, deletedTaskIds, deletedEmployeeIds, deletedScheduledIds, deletedHabitIds, deletedMediaIds, forceWipe, ...rest } = obj;
@@ -341,28 +522,38 @@ async function handleSync(request, env) {
     let mergedDailySystem = existingData.dailySystem || null;
     if (body.dailySystem) {
       const habitTombSet = new Set(allDeletedHabits);
-      const rawHabits = body.dailySystem.settings?.customHabits ?? existingData.dailySystem?.settings?.customHabits ?? [];
-      const rawPrayers = body.dailySystem.settings?.customPrayers ?? existingData.dailySystem?.settings?.customPrayers ?? [];
-      const rawAdhkar = body.dailySystem.settings?.customAdhkar ?? existingData.dailySystem?.settings?.customAdhkar ?? [];
+      const exSet = mergedDailySystem?.settings || {};
+      const inSet = body.dailySystem.settings || {};
+      const exSetTs = Date.parse(exSet.updatedAt || '') || 0;
+      const inSetTs = Date.parse(inSet.updatedAt || '') || 0;
+      const baseSet = exSetTs > inSetTs ? inSet : exSet;
+      const newerSet = exSetTs > inSetTs ? exSet : inSet;
 
-      const cleanHabits = rawHabits.filter((h) => h && h.id && !habitTombSet.has(h.id));
-      const cleanPrayers = rawPrayers.filter((p) => p && p.id && !habitTombSet.has(p.id));
-      const cleanAdhkar = rawAdhkar.filter((a) => a && a.id && !habitTombSet.has(a.id));
+      const cleanHabits = mergeItemsById(baseSet.customHabits || [], newerSet.customHabits || [], allDeletedHabits)
+        .filter((h) => h && h.id && !habitTombSet.has(h.id));
+      const cleanPrayers = mergeItemsById(baseSet.customPrayers || [], newerSet.customPrayers || [], allDeletedHabits)
+        .filter((p) => p && p.id && !habitTombSet.has(p.id));
+      const cleanAdhkar = mergeItemsById(baseSet.customAdhkar || [], newerSet.customAdhkar || [], allDeletedHabits)
+        .filter((a) => a && a.id && !habitTombSet.has(a.id));
 
       mergedDailySystem = {
         ...(mergedDailySystem || {}),
         ...body.dailySystem,
-        days: { ...(mergedDailySystem?.days || {}), ...(body.dailySystem.days || {}) },
-        months: { ...(mergedDailySystem?.months || {}), ...(body.dailySystem.months || {}) },
+        days: mergeDailyDaysMap(mergedDailySystem?.days || {}, body.dailySystem.days || {}),
+        months: mergeDailyMonthsMap(mergedDailySystem?.months || {}, body.dailySystem.months || {}),
         settings: {
-          ...(mergedDailySystem?.settings || {}),
-          ...(body.dailySystem.settings || {}),
+          ...baseSet,
+          ...newerSet,
           customHabits: cleanHabits,
           customPrayers: cleanPrayers,
           customAdhkar: cleanAdhkar,
           builtInSchedules: {
-            ...(mergedDailySystem?.settings?.builtInSchedules || {}),
-            ...(body.dailySystem.settings?.builtInSchedules || {}),
+            ...(baseSet.builtInSchedules || {}),
+            ...(newerSet.builtInSchedules || {}),
+          },
+          habitSubTasks: {
+            ...(baseSet.habitSubTasks || {}),
+            ...(newerSet.habitSubTasks || {}),
           },
         },
       };
@@ -410,9 +601,20 @@ async function handleSync(request, env) {
     delete payload.deletedMediaIds;
     delete payload.forceWipe;
 
+    const isCompact = new URL(request.url).searchParams.get('compact') === '1';
+
     // Avoid unnecessary writes & ping-pong timestamp churn if canonical data did not change
     if (existingData.updatedAt && canonicalComparable(existingData) === canonicalComparable(payload)) {
       payload.updatedAt = existingData.updatedAt;
+      if (isCompact) {
+        return jsonResponse({
+          success: true,
+          unchanged: true,
+          platform: env.SMART_REMINDER_DB ? 'cloudflare-d1' : 'cloudflare-kv',
+          updatedAt: existingData.updatedAt,
+          dailySystem: payload.dailySystem,
+        });
+      }
       return jsonResponse({
         success: true,
         unchanged: true,
@@ -426,6 +628,15 @@ async function handleSync(request, env) {
     }
 
     const platform = await writeStoreJson(env, STATE_KEY, payload);
+
+    if (isCompact) {
+      return jsonResponse({
+        success: true,
+        platform,
+        updatedAt: payload.updatedAt,
+        dailySystem: payload.dailySystem,
+      });
+    }
 
     return jsonResponse({
       success: true,

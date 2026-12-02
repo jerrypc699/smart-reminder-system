@@ -180,7 +180,13 @@ class TaskAttachmentService {
   ): Promise<void> {
     const isImage = (att.type && att.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif)$/i.test(att.name);
     const isVideo = (att.type && att.type.startsWith('video/')) || /\.(mp4|mov|webm|m4v|mkv|3gp|avi)$/i.test(att.name);
-    const localBlob = await this.getAttachmentBlob(att.id);
+    const resolvedMime = att.type || inferMimeFromName(att.name);
+    const isPdf = resolvedMime === 'application/pdf' || /\.pdf$/i.test(att.name);
+    const rawLocalBlob = await this.getAttachmentBlob(att.id);
+    const localBlob =
+      rawLocalBlob && rawLocalBlob.type !== resolvedMime
+        ? new Blob([rawLocalBlob], { type: resolvedMime })
+        : rawLocalBlob;
     const url = localBlob ? URL.createObjectURL(localBlob) : att.cloudUrl;
 
     if (!url) {
@@ -211,7 +217,7 @@ class TaskAttachmentService {
           await VideoAlarm.saveAndOpenFile({
             base64,
             fileName: att.name,
-            mimeType: att.type || inferMimeFromName(att.name),
+            mimeType: resolvedMime,
           });
           return;
         }
@@ -220,12 +226,12 @@ class TaskAttachmentService {
       }
     }
 
-    // Standard Web / iOS Safari fallback
+    // Standard Web / iOS Safari fallback (open PDFs inline in a new tab; download non-PDF local files)
     const link = document.createElement('a');
     link.href = url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    if (!att.cloudUrl && localBlob) {
+    if (!att.cloudUrl && localBlob && !isPdf) {
       link.download = att.name;
     }
     document.body.appendChild(link);

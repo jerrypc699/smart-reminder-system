@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.0.59';
-export const APP_BUILD = 59;
+export const APP_VERSION = '1.0.60';
+export const APP_BUILD = 60;
 export const APP_RELEASE_DATE = '2 ديسمبر 2026';
 export const APP_VERSION_LABEL = `v${APP_VERSION} (Build ${APP_BUILD})`;
 export const APP_SHORT_LABEL = `v${APP_VERSION}`;

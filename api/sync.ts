@@ -233,6 +233,178 @@ function mergeItemsById<T extends { id: string }>(
   return Array.from(map.values());
 }
 
+function getEffectiveFieldTs(
+  fieldMap: Record<string, number>,
+  dayTs: number,
+  clearTs: number,
+  fieldKey: string,
+  isNonDefault: boolean
+): number {
+  const explicit = Number(fieldMap && fieldMap[fieldKey]) || 0;
+  const base = Math.max(explicit, clearTs);
+  if (base > 0) return base;
+  return isNonDefault ? Math.max(1, dayTs) : 0;
+}
+
+function mergeDailyDayRecord(existingRaw: any, incomingRaw: any, dateKey: string): any {
+  if (!existingRaw && !incomingRaw) return null;
+  if (!existingRaw) return incomingRaw;
+  if (!incomingRaw) return existingRaw;
+
+  const a = existingRaw;
+  const b = incomingRaw;
+  const fa: Record<string, number> = a.fieldUpdatedAt && typeof a.fieldUpdatedAt === 'object' ? a.fieldUpdatedAt : {};
+  const fb: Record<string, number> = b.fieldUpdatedAt && typeof b.fieldUpdatedAt === 'object' ? b.fieldUpdatedAt : {};
+  const dayTsA = Date.parse(a.updatedAt || '') || 0;
+  const dayTsB = Date.parse(b.updatedAt || '') || 0;
+  const clearA = Number(a.clearedAt) || 0;
+  const clearB = Number(b.clearedAt) || 0;
+
+  const pick = <T>(key: string, valA: T, valB: T, nonDefA: boolean, nonDefB: boolean): T => {
+    const tsA = getEffectiveFieldTs(fa, dayTsA, clearA, key, nonDefA);
+    const tsB = getEffectiveFieldTs(fb, dayTsB, clearB, key, nonDefB);
+    if (tsA > tsB) return valA;
+    if (tsB > tsA) return valB;
+    return valB !== undefined ? valB : valA;
+  };
+
+  const defaultPrayers: Record<string, number> = { fajr: 0, duha: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, qiyam: 0, witr: 0, sunan: 0 };
+  const mergedPrayers: Record<string, number> = { ...defaultPrayers };
+  const prayerKeys = new Set([...Object.keys(defaultPrayers), ...Object.keys(a.prayers || {}), ...Object.keys(b.prayers || {})]);
+  prayerKeys.forEach((k) => {
+    const vA = Number(a.prayers?.[k]) || 0;
+    const vB = Number(b.prayers?.[k]) || 0;
+    mergedPrayers[k] = pick(`prayer:${k}`, vA, vB, vA > 0, vB > 0);
+  });
+
+  const defaultAdhkar: Record<string, boolean> = { sabah: false, masaa: false, nawm: false, dua: false };
+  const mergedAdhkar: Record<string, boolean> = { ...defaultAdhkar };
+  const adhkarKeys = new Set([...Object.keys(defaultAdhkar), ...Object.keys(a.adhkar || {}), ...Object.keys(b.adhkar || {})]);
+  adhkarKeys.forEach((k) => {
+    const vA = Boolean(a.adhkar?.[k]);
+    const vB = Boolean(b.adhkar?.[k]);
+    mergedAdhkar[k] = pick(`adhkar:${k}`, vA, vB, vA, vB);
+  });
+
+  const quran = pick('quran', Number(a.quran) || 0, Number(b.quran) || 0, (Number(a.quran) || 0) > 0, (Number(b.quran) || 0) > 0);
+  const sport = pick('sport', Number(a.sport) || 0, Number(b.sport) || 0, (Number(a.sport) || 0) > 0, (Number(b.sport) || 0) > 0);
+  const study = pick('study', Number(a.study) || 0, Number(b.study) || 0, (Number(a.study) || 0) > 0, (Number(b.study) || 0) > 0);
+  const sleep = pick('sleep', Number(a.sleep) || 0, Number(b.sleep) || 0, (Number(a.sleep) || 0) > 0, (Number(b.sleep) || 0) > 0);
+  const water = pick('water', Number(a.water) || 0, Number(b.water) || 0, (Number(a.water) || 0) > 0, (Number(b.water) || 0) > 0);
+  const food = pick('food', Boolean(a.food), Boolean(b.food), Boolean(a.food), Boolean(b.food));
+  const wA = typeof a.weight === 'string' ? a.weight : '';
+  const wB = typeof b.weight === 'string' ? b.weight : '';
+  const weight = pick('weight', wA, wB, wA.trim().length > 0, wB.trim().length > 0);
+
+  const notes = {
+    good: pick('note:good', a.notes?.good || '', b.notes?.good || '', Boolean(a.notes?.good?.trim()), Boolean(b.notes?.good?.trim())),
+    block: pick('note:block', a.notes?.block || '', b.notes?.block || '', Boolean(a.notes?.block?.trim()), Boolean(b.notes?.block?.trim())),
+    tomorrow: pick('note:tomorrow', a.notes?.tomorrow || '', b.notes?.tomorrow || '', Boolean(a.notes?.tomorrow?.trim()), Boolean(b.notes?.tomorrow?.trim())),
+  };
+
+  const customValues: Record<string, number> = {};
+  new Set([...Object.keys(a.customValues || {}), ...Object.keys(b.customValues || {})]).forEach((k) => {
+    const vA = Number(a.customValues?.[k]) || 0;
+    const vB = Number(b.customValues?.[k]) || 0;
+    customValues[k] = pick(`customVal:${k}`, vA, vB, vA > 0, vB > 0);
+  });
+
+  const customNotes: Record<string, string> = {};
+  new Set([...Object.keys(a.customNotes || {}), ...Object.keys(b.customNotes || {})]).forEach((k) => {
+    const vA = a.customNotes?.[k] || '';
+    const vB = b.customNotes?.[k] || '';
+    customNotes[k] = pick(`customNote:${k}`, vA, vB, vA.trim().length > 0, vB.trim().length > 0);
+  });
+
+  const habitSubTaskCompletions: Record<string, Record<string, boolean>> = {};
+  new Set([...Object.keys(a.habitSubTaskCompletions || {}), ...Object.keys(b.habitSubTaskCompletions || {})]).forEach((hKey) => {
+    const mapA = a.habitSubTaskCompletions?.[hKey] || {};
+    const mapB = b.habitSubTaskCompletions?.[hKey] || {};
+    const mergedSub: Record<string, boolean> = {};
+    new Set([...Object.keys(mapA), ...Object.keys(mapB)]).forEach((sId) => {
+      const vA = Boolean(mapA[sId]);
+      const vB = Boolean(mapB[sId]);
+      mergedSub[sId] = pick(`sub:${hKey}:${sId}`, vA, vB, vA, vB);
+    });
+    habitSubTaskCompletions[hKey] = mergedSub;
+  });
+
+  const listA: string[] = Array.isArray(a.dismissedTaskIds) ? a.dismissedTaskIds : [];
+  const listB: string[] = Array.isArray(b.dismissedTaskIds) ? b.dismissedTaskIds : [];
+  const mergedDismissed =
+    clearA > dayTsB ? [...listA] : clearB > dayTsA ? [...listB] : Array.from(new Set([...listA, ...listB]));
+  const dismissedSet = new Set(mergedDismissed);
+
+  const taskMap = new Map<string, any>();
+  const getTaskKey = (t: any, idx: number) => t?.sourceTaskId || t?.id || `dt_${dateKey}_${idx}`;
+  (Array.isArray(a.tasks) ? a.tasks : []).forEach((t: any, idx: number) => {
+    if (!t) return;
+    const tk = getTaskKey(t, idx);
+    if (!dismissedSet.has(tk) && (!t.id || !dismissedSet.has(t.id))) taskMap.set(tk, t);
+  });
+  (Array.isArray(b.tasks) ? b.tasks : []).forEach((t: any, idx: number) => {
+    if (!t) return;
+    const tk = getTaskKey(t, idx);
+    if (dismissedSet.has(tk) || (t.id && dismissedSet.has(t.id))) return;
+    const prev = taskMap.get(tk);
+    if (!prev) {
+      const tsTaskB = Number(fb[`task:${tk}`]) || (t.sourceTaskId ? 1 : dayTsB);
+      if (clearA > 0 && tsTaskB > 0 && clearA > tsTaskB && !t.sourceTaskId) return;
+      taskMap.set(tk, t);
+    } else {
+      taskMap.set(tk, pick(`task:${tk}`, prev, t, Boolean(prev.d), Boolean(t.d)));
+    }
+  });
+
+  const mergedFieldUpdatedAt: Record<string, number> = {};
+  new Set([...Object.keys(fa), ...Object.keys(fb)]).forEach((k) => {
+    const maxTs = Math.max(Number(fa[k]) || 0, Number(fb[k]) || 0);
+    if (maxTs > 0) mergedFieldUpdatedAt[k] = maxTs;
+  });
+
+  const mergedClearedAt = Math.max(clearA, clearB) || undefined;
+  const maxDayTs = Math.max(dayTsA, dayTsB, mergedClearedAt || 0);
+  const mergedUpdatedAt =
+    maxDayTs > 0
+      ? dayTsA >= dayTsB && a.updatedAt
+        ? a.updatedAt
+        : b.updatedAt || new Date(maxDayTs).toISOString()
+      : undefined;
+
+  return {
+    ...a,
+    ...b,
+    date: dateKey,
+    prayers: mergedPrayers,
+    adhkar: mergedAdhkar,
+    quran,
+    sport,
+    study,
+    sleep,
+    water,
+    food,
+    weight,
+    tasks: Array.from(taskMap.values()),
+    dismissedTaskIds: mergedDismissed,
+    notes,
+    customValues,
+    customNotes,
+    habitSubTaskCompletions,
+    ...(mergedUpdatedAt ? { updatedAt: mergedUpdatedAt } : {}),
+    ...(mergedClearedAt ? { clearedAt: mergedClearedAt } : {}),
+    fieldUpdatedAt: mergedFieldUpdatedAt,
+  };
+}
+
+function mergeDailyDaysMap(existingDays: Record<string, any> = {}, incomingDays: Record<string, any> = {}) {
+  const out: Record<string, any> = {};
+  const allKeys = new Set([...Object.keys(existingDays || {}), ...Object.keys(incomingDays || {})]);
+  allKeys.forEach((dateKey) => {
+    out[dateKey] = mergeDailyDayRecord(existingDays?.[dateKey], incomingDays?.[dateKey], dateKey);
+  });
+  return out;
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   // Global CORS headers allowing all origins, methods, and request headers
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -435,10 +607,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           mergedDailySystem = {
             ...mergedDailySystem,
             ...body.dailySystem,
-            days: {
-              ...(mergedDailySystem.days || {}),
-              ...(body.dailySystem.days || {}),
-            },
+            days: mergeDailyDaysMap(mergedDailySystem.days || {}, body.dailySystem.days || {}),
             months: {
               ...(mergedDailySystem.months || {}),
               ...(body.dailySystem.months || {}),
@@ -452,6 +621,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               builtInSchedules: {
                 ...(mergedDailySystem.settings?.builtInSchedules || {}),
                 ...(body.dailySystem.settings?.builtInSchedules || {}),
+              },
+              habitSubTasks: {
+                ...(mergedDailySystem.settings?.habitSubTasks || {}),
+                ...(body.dailySystem.settings?.habitSubTasks || {}),
               },
             },
           };

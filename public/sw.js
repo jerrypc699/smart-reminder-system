@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dr-abdelaziz-pwa-v32';
+const CACHE_NAME = 'dr-abdelaziz-pwa-v33';
 
 const STATIC_ASSETS = [
   '/',

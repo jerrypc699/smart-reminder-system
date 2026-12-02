@@ -4,6 +4,7 @@ import type {
   MasroufiCloudState,
   MasroufiTransaction,
   MasroufiTransactionType,
+  TaskAttachment,
 } from '../types';
 import type { ParsedMasroufiVoiceCommand } from '../utils/masroufiVoiceParser';
 
@@ -100,7 +101,7 @@ class MasroufiService {
         transactionIds.forEach((id) => id && s.add(id));
         localStorage.setItem(DELETED_TRANSACTIONS_KEY, JSON.stringify(Array.from(s)));
       }
-    } catch {}
+    } catch { }
   }
 
   private triggerCloudSync(): void {
@@ -128,8 +129,8 @@ class MasroufiService {
       const list: CustodyRecord[] = JSON.parse(raw);
       return Array.isArray(list)
         ? list
-            .filter((c) => c && c.id && !deleted.has(c.id))
-            .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0))
+          .filter((c) => c && c.id && !deleted.has(c.id))
+          .sort((a, b) => (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0))
         : [];
     } catch {
       return [];
@@ -145,13 +146,13 @@ class MasroufiService {
       const list: MasroufiTransaction[] = JSON.parse(raw);
       return Array.isArray(list)
         ? list
-            .filter((t) => t && t.id && !deleted.has(t.id))
-            .sort((a, b) => {
-              const dtA = `${a.date || ''}T${a.time || '00:00'}`;
-              const dtB = `${b.date || ''}T${b.time || '00:00'}`;
-              if (dtB !== dtA) return dtB.localeCompare(dtA);
-              return (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0);
-            })
+          .filter((t) => t && t.id && !deleted.has(t.id))
+          .sort((a, b) => {
+            const dtA = `${a.date || ''}T${a.time || '00:00'}`;
+            const dtB = `${b.date || ''}T${b.time || '00:00'}`;
+            if (dtB !== dtA) return dtB.localeCompare(dtA);
+            return (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0);
+          })
         : [];
     } catch {
       return [];
@@ -268,12 +269,13 @@ class MasroufiService {
     date?: string;
     time?: string;
     notes?: string;
+    attachments?: TaskAttachment[];
     createdViaVoice?: boolean;
     rawVoiceText?: string;
   }): MasroufiTransaction {
     // If type is custody_in without an existing custodyId, delegate to addCustody so a Custody card is created too
     if (params.type === 'custody_in' && !params.custodyId) {
-      return this.addCustody({
+      const res = this.addCustody({
         title: params.projectOrTaskName || params.title,
         amount: params.amount,
         linkedTaskId: params.linkedTaskId,
@@ -281,7 +283,12 @@ class MasroufiService {
         notes: params.notes,
         createdViaVoice: params.createdViaVoice,
         rawVoiceText: params.rawVoiceText,
-      }).transaction;
+      });
+      if (params.attachments && params.attachments.length > 0) {
+        this.updateTransaction(res.transaction.id, { attachments: params.attachments });
+        return this.getTransactions().find((t) => t.id === res.transaction.id) || res.transaction;
+      }
+      return res.transaction;
     }
 
     const nowIso = new Date().toISOString();
@@ -302,6 +309,8 @@ class MasroufiService {
       date: params.date || this.todayDateStr(),
       time: params.time || this.nowTimeStr(),
       notes: params.notes?.trim() || undefined,
+      attachments:
+        params.attachments && params.attachments.length > 0 ? [...params.attachments] : undefined,
       createdViaVoice: params.createdViaVoice,
       rawVoiceText: params.rawVoiceText,
       createdAt: nowIso,
@@ -438,11 +447,11 @@ class MasroufiService {
     const custodies = this.getCustodies().map((c) =>
       c.id === id
         ? {
-            ...c,
-            status: nextStatus,
-            settledAt: nextStatus === 'settled' ? nowIso : undefined,
-            updatedAt: nowIso,
-          }
+          ...c,
+          status: nextStatus,
+          settledAt: nextStatus === 'settled' ? nowIso : undefined,
+          updatedAt: nowIso,
+        }
         : c
     );
     this.saveAll(custodies, this.getTransactions());
@@ -655,8 +664,24 @@ class MasroufiService {
     for (const loc of this.getTransactions()) {
       if (loc && loc.id && !delT.has(loc.id)) {
         const rem = tMap.get(loc.id);
-        if (!rem) tMap.set(loc.id, loc);
-        else tMap.set(loc.id, this.getTs(loc) > this.getTs(rem) ? { ...rem, ...loc } : { ...loc, ...rem });
+        if (!rem) {
+          tMap.set(loc.id, loc);
+        } else {
+          const mergedTx =
+            this.getTs(loc) > this.getTs(rem) ? { ...rem, ...loc } : { ...loc, ...rem };
+          // Preserve cloudUrl on attachments if either side already uploaded the blob
+          if (Array.isArray(mergedTx.attachments) && mergedTx.attachments.length > 0) {
+            const otherAtts = (this.getTs(loc) > this.getTs(rem) ? rem.attachments : loc.attachments) || [];
+            const urlById = new Map<string, string>();
+            otherAtts.forEach((a) => {
+              if (a?.id && a.cloudUrl) urlById.set(a.id, a.cloudUrl);
+            });
+            mergedTx.attachments = mergedTx.attachments.map((a) =>
+              a && !a.cloudUrl && urlById.has(a.id) ? { ...a, cloudUrl: urlById.get(a.id) } : a
+            );
+          }
+          tMap.set(loc.id, mergedTx);
+        }
       }
     }
 

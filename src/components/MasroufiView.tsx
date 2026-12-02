@@ -27,6 +27,12 @@ import {
   MessageCircle,
   Zap,
   Link2,
+  Paperclip,
+  UploadCloud,
+  Camera,
+  Image as ImageIcon,
+  ExternalLink,
+  Cloud,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
@@ -36,6 +42,7 @@ import type {
   MasroufiTransaction,
   MasroufiTransactionType,
   Task,
+  TaskAttachment,
 } from '../types';
 import {
   masroufiService,
@@ -50,6 +57,9 @@ import { universalSpeechService } from '../services/speechRecognitionService';
 import { audioService } from '../services/audioService';
 import { getLocalDateStr, NativeAlarmService } from '../services/nativeAlarmService';
 import { VideoAlarm } from '../services/videoAlarmPlugin';
+import { taskAttachmentService, formatAttachmentSize } from '../services/taskAttachmentService';
+import { ImageLightboxModal } from './ImageLightboxModal';
+import { VideoPlayerModal, type VideoPreviewData } from './VideoPlayerModal';
 
 interface MasroufiViewProps {
   tasks: Task[];
@@ -161,6 +171,13 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
   const [txCategory, setTxCategory] = useState<MasroufiCategory>('transport');
   const [txDate, setTxDate] = useState(todayStr);
   const [txNotes, setTxNotes] = useState('');
+  const [txAttachments, setTxAttachments] = useState<TaskAttachment[]>([]);
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [attachmentStatusMsg, setAttachmentStatusMsg] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
+  const [previewVideo, setPreviewVideo] = useState<VideoPreviewData | null>(null);
+  const quickAttachTxIdRef = useRef<string | null>(null);
+  const quickAttachInputRef = useRef<HTMLInputElement>(null);
 
   const showBanner = (message: string, txId?: string, custodyId?: string) => {
     setToastBanner({ message, txId, custodyId });
@@ -430,6 +447,8 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
     setTxCategory(type === 'topup' ? 'project' : type === 'return_settlement' ? 'official' : 'transport');
     setTxDate(todayStr);
     setTxNotes('');
+    setTxAttachments([]);
+    setAttachmentStatusMsg(null);
     setIsTxModalOpen(true);
   };
 
@@ -443,11 +462,117 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
     setTxCategory(tx.category || 'other');
     setTxDate(tx.date || todayStr);
     setTxNotes(tx.notes || '');
+    setTxAttachments(tx.attachments ? [...tx.attachments] : []);
+    setAttachmentStatusMsg(null);
     setIsTxModalOpen(true);
+  };
+
+  const handleUploadModalAttachments = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    setIsUploadingAttachment(true);
+    try {
+      const uploaded: TaskAttachment[] = [];
+      for (const file of files) {
+        setAttachmentStatusMsg(`جاري رفع وإرفاق "${file.name}"...`);
+        const meta = await taskAttachmentService.saveAttachment(file, (pct) => {
+          setAttachmentStatusMsg(`جاري رفع "${file.name}": ${pct}%`);
+        });
+        uploaded.push(meta);
+      }
+      setTxAttachments((prev) => [...prev, ...uploaded]);
+      setAttachmentStatusMsg(`✓ تم إرفاق ${uploaded.length} ملف بنجاح`);
+    } catch (err: any) {
+      setAttachmentStatusMsg(`تعذر رفع الملف: ${err?.message || 'خطأ غير متوقع'}`);
+    } finally {
+      setIsUploadingAttachment(false);
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleRemoveModalAttachment = async (attId: string) => {
+    setTxAttachments((prev) => prev.filter((a) => a.id !== attId));
+    await taskAttachmentService.deleteAttachment(attId);
+  };
+
+  const triggerQuickAttach = (txId: string) => {
+    quickAttachTxIdRef.current = txId;
+    quickAttachInputRef.current?.click();
+  };
+
+  const handleQuickAttachFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const targetTxId = quickAttachTxIdRef.current;
+    const files = Array.from(e.target.files || []);
+    if (!targetTxId || files.length === 0) return;
+
+    const existing = masroufiService.getTransactions().find((t) => t.id === targetTxId);
+    if (!existing) return;
+
+    try {
+      showBanner(`⏳ جاري رفع وإرفاق الفاتورة (${files.length} ملف)...`);
+      const added: TaskAttachment[] = [];
+      for (const file of files) {
+        const meta = await taskAttachmentService.saveAttachment(file);
+        added.push(meta);
+      }
+      const nextAtts = [...(existing.attachments || []), ...added];
+      masroufiService.updateTransaction(targetTxId, { attachments: nextAtts });
+      showBanner(`✓ تم إرفاق الفاتورة بنجاح في «${existing.title}»`);
+    } catch (err: any) {
+      showBanner(`تعذر إرفاق الفاتورة: ${err?.message || ''}`);
+    } finally {
+      quickAttachTxIdRef.current = null;
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleOpenAttachment = (att: TaskAttachment) => {
+    taskAttachmentService.openAttachment(
+      att,
+      (url, title) => setPreviewImage({ url, title }),
+      (url, title) => setPreviewVideo({ url, title, size: att.size })
+    );
+  };
+
+  const renderAttachmentPills = (atts?: TaskAttachment[]) => {
+    if (!atts || atts.length === 0) return null;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+        {atts.map((att) => {
+          const isImg = (att.type && att.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif)$/i.test(att.name);
+          const isPdf = att.type === 'application/pdf' || /\.pdf$/i.test(att.name);
+          return (
+            <button
+              key={att.id}
+              type="button"
+              onClick={() => handleOpenAttachment(att)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/12 hover:bg-amber-500/25 border border-amber-500/30 text-amber-200 text-[10.5px] font-bold transition-colors cursor-pointer"
+              title="فتح / معاينة الفاتورة المرفقة"
+            >
+              {isImg ? (
+                <ImageIcon className="w-3 h-3 text-amber-300 shrink-0" />
+              ) : isPdf ? (
+                <FileText className="w-3 h-3 text-rose-300 shrink-0" />
+              ) : (
+                <Paperclip className="w-3 h-3 text-sky-300 shrink-0" />
+              )}
+              <span className="max-w-[140px] truncate">{att.name}</span>
+              <span className="text-slate-400 font-mono text-[9.5px]">
+                ({formatAttachmentSize(att.size)})
+              </span>
+              {att.cloudUrl && <Cloud className="w-2.5 h-2.5 text-emerald-400 shrink-0" />}
+              <ExternalLink className="w-2.5 h-2.5 opacity-75 shrink-0" />
+            </button>
+          );
+        })}
+      </div>
+    );
   };
 
   const handleSaveTransaction = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingAttachment) return;
     const num = parseFloat(txAmount);
     if (isNaN(num) || num <= 0) return;
 
@@ -470,6 +595,7 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
         category: txCategory,
         date: txDate || todayStr,
         notes: txNotes.trim() || undefined,
+        attachments: txAttachments.length > 0 ? txAttachments : [],
       });
       showBanner('✓ تم تحديث الحركة بنجاح');
     } else {
@@ -482,6 +608,7 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
         category: txCategory,
         date: txDate || todayStr,
         notes: txNotes.trim() || undefined,
+        attachments: txAttachments.length > 0 ? txAttachments : undefined,
       });
       showBanner(`✓ تم تسجيل «${created.title}» (${formatMoney(num)} ج.م)`, created.id);
     }
@@ -535,8 +662,16 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
       lines.push('📋 *تفاصيل الحركات:*');
       rep.transactions.slice(0, 25).forEach((tx, i) => {
         const sign = tx.type === 'expense' || tx.type === 'return_settlement' ? '➖' : '➕';
+        const attCount = tx.attachments?.length || 0;
+        const firstCloudLink = tx.attachments?.find((a) => a.cloudUrl)?.cloudUrl;
+        const attSuffix =
+          attCount > 0
+            ? firstCloudLink
+              ? ` 📎 فاتورة: ${firstCloudLink}`
+              : ` [📎 ${attCount} مرفق]`
+            : '';
         lines.push(
-          `${i + 1}. ${sign} *${formatMoney(tx.amount)} ج.م* — ${tx.title} (${tx.projectOrTaskName}) [${tx.date}]`
+          `${i + 1}. ${sign} *${formatMoney(tx.amount)} ج.م* — ${tx.title} (${tx.projectOrTaskName}) [${tx.date}]${attSuffix}`
         );
       });
       if (rep.transactions.length > 25) {
@@ -679,11 +814,15 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
                   const color =
                     tx.type === 'custody_in' || tx.type === 'topup' ? '#047857' : '#be123c';
                   const sign = tx.type === 'custody_in' || tx.type === 'topup' ? '+' : '-';
+                  const attBadge =
+                    tx.attachments && tx.attachments.length > 0
+                      ? `<span style="display:inline-block; margin-right:6px; font-size:9px; padding:1px 5px; border-radius:6px; background:#fef3c7; color:#92400e; font-weight:700;">📎 مرفق (${tx.attachments.length})</span>`
+                      : '';
                   return `
                     <tr style="background:${idx % 2 === 1 ? '#f8fafc' : '#ffffff'};">
                       <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:center;">${rowNum}</td>
                       <td style="padding:6px 8px; border:1px solid #e2e8f0;">${escapeHtml(tx.date)}</td>
-                      <td style="padding:6px 8px; border:1px solid #e2e8f0; font-weight:700;">${escapeHtml(tx.title)}</td>
+                      <td style="padding:6px 8px; border:1px solid #e2e8f0; font-weight:700;">${escapeHtml(tx.title)}${attBadge}</td>
                       <td style="padding:6px 8px; border:1px solid #e2e8f0;">${escapeHtml(tx.projectOrTaskName)}</td>
                       <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:center;">${typeLabel}</td>
                       <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:left; font-weight:800; color:${color}; direction:ltr;">
@@ -775,7 +914,17 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
 
   return (
     <div className="space-y-5 sm:space-y-6 animate-fade-in pb-12" dir="rtl">
-      {/* Toast Feedback with Undo */}
+      {/* Hidden Global Quick-Attach File Input */}
+      <input
+        ref={quickAttachInputRef}
+        type="file"
+        multiple
+        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,*/*"
+        onChange={handleQuickAttachFiles}
+        className="hidden"
+      />
+
+      {/* Toast Feedback with Quick Invoice Attach & Undo */}
       {toastBanner && (
         <div className="rounded-2xl lux-card-gold p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 border border-amber-500/40 shadow-lg">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-white">
@@ -783,6 +932,16 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
             <span>{toastBanner.message}</span>
           </div>
           <div className="flex items-center gap-2">
+            {toastBanner.txId && !toastBanner.custodyId && (
+              <button
+                type="button"
+                onClick={() => triggerQuickAttach(toastBanner.txId!)}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-xs font-bold hover:bg-amber-500/25 cursor-pointer flex items-center gap-1"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+                <span>إرفاق فاتورة</span>
+              </button>
+            )}
             {toastBanner.txId && (
               <button
                 type="button"
@@ -1336,22 +1495,35 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
                           return (
                             <div
                               key={tx.id}
-                              className="flex items-center justify-between gap-2 p-2.5 rounded-xl lux-well text-xs"
+                              className="p-2.5 rounded-xl lux-well text-xs space-y-1"
                             >
-                              <div className="min-w-0">
-                                <div className="font-bold text-white truncate">{tx.title}</div>
-                                <div className="text-[10.5px] text-slate-400">
-                                  {tx.date} • {MASROUFI_CATEGORY_LABELS[tx.category]}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white truncate">{tx.title}</div>
+                                  <div className="text-[10.5px] text-slate-400">
+                                    {tx.date} • {MASROUFI_CATEGORY_LABELS[tx.category]}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`font-black tabular-nums ${
+                                      isPositive ? 'text-emerald-400' : 'text-rose-400'
+                                    }`}
+                                  >
+                                    {isPositive ? '+' : '-'}
+                                    {formatMoney(tx.amount)} ج.م
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => triggerQuickAttach(tx.id)}
+                                    className="btn-lux-icon !w-7 !h-7 text-amber-300 cursor-pointer"
+                                    title="إرفاق فاتورة (صورة أو PDF أو ملف)"
+                                  >
+                                    <Paperclip className="w-3 h-3" />
+                                  </button>
                                 </div>
                               </div>
-                              <div
-                                className={`font-black tabular-nums shrink-0 ${
-                                  isPositive ? 'text-emerald-400' : 'text-rose-400'
-                                }`}
-                              >
-                                {isPositive ? '+' : '-'}
-                                {formatMoney(tx.amount)} ج.م
-                              </div>
+                              {renderAttachmentPills(tx.attachments)}
                             </div>
                           );
                         })}
@@ -1455,10 +1627,14 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
                             {tx.date} {tx.time ? `(${tx.time})` : ''}
                           </span>
                         </div>
+                        {tx.notes && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">{tx.notes}</div>
+                        )}
+                        {renderAttachmentPills(tx.attachments)}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
                       <span
                         className={`text-sm sm:text-base font-black tabular-nums ${
                           isPositive ? 'text-emerald-400' : 'text-rose-400'
@@ -1467,6 +1643,15 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
                         {isPositive ? '+' : '-'}
                         {formatMoney(tx.amount)} <span className="text-[11px] font-bold">ج.م</span>
                       </span>
+
+                      <button
+                        type="button"
+                        onClick={() => triggerQuickAttach(tx.id)}
+                        className="btn-lux-icon !w-8 !h-8 text-amber-300 cursor-pointer"
+                        title="إرفاق صورة فاتورة أو ملف PDF"
+                      >
+                        <Paperclip className="w-3.5 h-3.5" />
+                      </button>
 
                       <button
                         type="button"
@@ -1994,6 +2179,120 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
               />
             </div>
 
+            {/* Optional Invoice / Receipt Attachment Upload (Image, PDF, Word, Excel, etc.) */}
+            <div className="rounded-2xl lux-well p-3.5 space-y-2.5 border border-slate-700/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-extrabold text-white flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5 text-amber-400" />
+                    <span>مرفق الفاتورة / الإيصال</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-300 font-bold">
+                      اختياري
+                    </span>
+                  </label>
+                  <p className="text-[10.5px] text-slate-400 mt-0.5">
+                    يدعم الصور (JPG, PNG)، ملفات PDF، Word، Excel، وأي مستند آخر
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label
+                    className={`px-3 py-1.5 rounded-xl btn-lux-secondary text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                      isUploadingAttachment ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <UploadCloud className="w-3.5 h-3.5 text-sky-400" />
+                    <span>رفع صورة / PDF / ملف</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,*/*"
+                      onChange={handleUploadModalAttachments}
+                      disabled={isUploadingAttachment}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label
+                    className={`px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                      isUploadingAttachment ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                    title="تصوير الفاتورة مباشرة بالكاميرا"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-amber-300" />
+                    <span>تصوير الفاتورة</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleUploadModalAttachments}
+                      disabled={isUploadingAttachment}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {attachmentStatusMsg && (
+                <div className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                  {isUploadingAttachment && (
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-emerald-400 border-t-transparent animate-spin inline-block" />
+                  )}
+                  <span>{attachmentStatusMsg}</span>
+                </div>
+              )}
+
+              {txAttachments.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {txAttachments.map((att) => {
+                    const isImg =
+                      (att.type && att.type.startsWith('image/')) ||
+                      /\.(png|jpe?g|webp|gif)$/i.test(att.name);
+                    const isPdf = att.type === 'application/pdf' || /\.pdf$/i.test(att.name);
+                    return (
+                      <div
+                        key={att.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900/70 border border-slate-700/60 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAttachment(att)}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-right hover:text-amber-300 cursor-pointer"
+                          title="معاينة الملف"
+                        >
+                          {isImg ? (
+                            <ImageIcon className="w-4 h-4 text-amber-300 shrink-0" />
+                          ) : isPdf ? (
+                            <FileText className="w-4 h-4 text-rose-400 shrink-0" />
+                          ) : (
+                            <Paperclip className="w-4 h-4 text-sky-300 shrink-0" />
+                          )}
+                          <span className="font-bold text-white truncate">{att.name}</span>
+                          <span className="text-[10.5px] text-slate-400 font-mono shrink-0">
+                            ({formatAttachmentSize(att.size)})
+                          </span>
+                          {att.cloudUrl && (
+                            <span title="مرفوع سحابياً" className="inline-flex shrink-0">
+                              <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveModalAttachment(att.id)}
+                          className="p-1 rounded-lg text-rose-400 hover:bg-rose-500/15 cursor-pointer shrink-0"
+                          title="إزالة المرفق"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -2004,15 +2303,21 @@ export const MasroufiView: React.FC<MasroufiViewProps> = ({
               </button>
               <button
                 type="submit"
-                className="btn-lux-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black cursor-pointer flex items-center gap-1.5"
+                disabled={isUploadingAttachment}
+                className="btn-lux-primary px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
               >
                 <Check className="w-4 h-4" />
-                <span>حفظ الحركة</span>
+                <span>{isUploadingAttachment ? 'جاري رفع المرفق...' : 'حفظ الحركة'}</span>
               </button>
             </div>
           </form>
         </div>
       )}
+
+      {/* Invoice Image & Video Preview Modals */}
+      <ImageLightboxModal image={previewImage} onClose={() => setPreviewImage(null)} />
+      <VideoPlayerModal video={previewVideo} onClose={() => setPreviewVideo(null)} />
     </div>
   );
 };
+

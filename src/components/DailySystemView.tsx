@@ -131,9 +131,37 @@ export const DailySystemView: React.FC<DailySystemViewProps> = ({
   onOpenTasksTab,
 }) => {
   const [activeTab, setActiveTab] = useState<'day' | 'month' | 'settings'>('day');
-  const todayKey = formatDateKey(new Date());
-  const [currentDateKey, setCurrentDateKey] = useState<string>(todayKey);
-  const [currentMonthKey, setCurrentMonthKey] = useState<string>(todayKey.slice(0, 7));
+  const [todayKey, setTodayKey] = useState<string>(() => formatDateKey(new Date()));
+  const [currentDateKey, setCurrentDateKey] = useState<string>(() => formatDateKey(new Date()));
+  const [currentMonthKey, setCurrentMonthKey] = useState<string>(() => formatDateKey(new Date()).slice(0, 7));
+  const lastTodayKeyRef = useRef<string>(todayKey);
+
+  // Automatically advance currentDateKey across midnight (e.g. waking up for Qiyam / Fajr while app remained open)
+  useEffect(() => {
+    const checkMidnightRollover = () => {
+      const freshToday = formatDateKey(new Date());
+      if (freshToday !== lastTodayKeyRef.current) {
+        const prevToday = lastTodayKeyRef.current;
+        lastTodayKeyRef.current = freshToday;
+        setTodayKey(freshToday);
+        setCurrentDateKey((curr) => (curr === prevToday ? freshToday : curr));
+        setCurrentMonthKey(freshToday.slice(0, 7));
+      }
+    };
+
+    const interval = setInterval(checkMidnightRollover, 20000);
+    window.addEventListener('focus', checkMidnightRollover);
+    const onVis = () => {
+      if (!document.hidden) checkMidnightRollover();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', checkMidnightRollover);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
 
   // State from service
   const [dayRecord, setDayRecord] = useState<DailyRecord>(dailySystemService.getDay(currentDateKey));
@@ -243,8 +271,13 @@ export const DailySystemView: React.FC<DailySystemViewProps> = ({
     setCustomReportPreset(preset);
   };
 
-  // Subscribe to service updates
+  // Subscribe to service updates & refresh immediately when date/month changes
   useEffect(() => {
+    setDayRecord(dailySystemService.getDay(currentDateKey));
+    setAllDays(dailySystemService.getAllDays());
+    setSettings(dailySystemService.getSettings());
+    setMonthReview(dailySystemService.getMonthReview(currentMonthKey));
+
     const unsub = dailySystemService.subscribe(() => {
       setDayRecord(dailySystemService.getDay(currentDateKey));
       setAllDays(dailySystemService.getAllDays());
@@ -272,9 +305,9 @@ export const DailySystemView: React.FC<DailySystemViewProps> = ({
   }, [currentMonthKey]);
 
   const updateCurrentDay = (updates: Partial<DailyRecord>) => {
-    const updated = { ...dayRecord, ...updates };
+    const updated = dailySystemService.updateDayFields(currentDateKey, updates);
     setDayRecord(updated);
-    dailySystemService.setDay(updated);
+    setAllDays(dailySystemService.getAllDays());
   };
 
   const hiddenSet = new Set(settings.hiddenBuiltIns || []);
@@ -1297,9 +1330,10 @@ export const DailySystemView: React.FC<DailySystemViewProps> = ({
 
   // Prayer click handler: 0 (none) -> 2 (on time) -> 1 (late) -> 0 (none)
   const handlePrayerClick = (prayerKey: keyof DailyRecord['prayers']) => {
-    const currentStatus = dayRecord.prayers[prayerKey];
+    const latestDay = dailySystemService.getDay(currentDateKey);
+    const currentStatus = Number(latestDay.prayers[prayerKey]) || 0;
     const nextStatus = currentStatus === 0 ? 2 : currentStatus === 2 ? 1 : 0;
-    const updatedPrayers = { ...dayRecord.prayers, [prayerKey]: nextStatus };
+    const updatedPrayers = { ...latestDay.prayers, [prayerKey]: nextStatus };
     updateCurrentDay({ prayers: updatedPrayers });
 
     if (nextStatus === 2) {
@@ -1317,7 +1351,8 @@ export const DailySystemView: React.FC<DailySystemViewProps> = ({
     dir: number,
     stepSize: number
   ) => {
-    const currentVal = dayRecord[field];
+    const latestDay = dailySystemService.getDay(currentDateKey);
+    const currentVal = Number(latestDay[field]) || 0;
     const nextVal = Math.max(0, Math.round((currentVal + dir * stepSize) * 10) / 10);
     updateCurrentDay({ [field]: nextVal });
     audioService.playChime('click', 0.2);

@@ -121,6 +121,9 @@ export interface DailyRecord {
   customValues?: Record<string, number>;
   customNotes?: Record<string, string>;
   habitSubTaskCompletions?: Record<string, Record<string, boolean>>;
+  updatedAt?: string;
+  clearedAt?: number;
+  fieldUpdatedAt?: Record<string, number>;
 }
 
 export interface DailySettings {
@@ -139,6 +142,7 @@ export interface DailySettings {
   builtInSchedules?: Record<string, BuiltInItemSchedule>;
   habitSubTasks?: Record<string, HabitSubTaskDef[]>;
   sportVideos?: SportVideoItem[];
+  updatedAt?: string;
 }
 
 export interface MonthlyReview {
@@ -146,6 +150,7 @@ export interface MonthlyReview {
   lesson: string;
   change: string;
   goal: string;
+  updatedAt?: string;
 }
 
 export interface DayScoreResult {
@@ -275,6 +280,202 @@ export function normalizeDayRecord(raw: any, date: string): DailyRecord {
       raw.habitSubTaskCompletions && typeof raw.habitSubTaskCompletions === 'object'
         ? raw.habitSubTaskCompletions
         : {},
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    clearedAt: typeof raw.clearedAt === 'number' && Number.isFinite(raw.clearedAt) ? raw.clearedAt : undefined,
+    fieldUpdatedAt:
+      raw.fieldUpdatedAt && typeof raw.fieldUpdatedAt === 'object'
+        ? { ...raw.fieldUpdatedAt }
+        : {},
+  };
+}
+
+function getEffectiveFieldTs(
+  fieldMap: Record<string, number>,
+  dayTs: number,
+  clearTs: number,
+  fieldKey: string,
+  isNonDefault: boolean
+): number {
+  const explicit = Number(fieldMap[fieldKey]) || 0;
+  const base = Math.max(explicit, clearTs);
+  if (base > 0) return base;
+  // Untimestamped non-default values (e.g. legacy prayers/water > 0) always beat untimestamped 0s
+  // from auto-initialized days on other devices.
+  return isNonDefault ? Math.max(1, dayTs) : 0;
+}
+
+/**
+ * Deterministic, field-level timestamp-aware merge of two DailyRecord objects.
+ * Prevents an uninitialized or auto-task-synced day (fajr=0, qiyam=0, water=0) from ever
+ * wiping user-recorded prayers or water counts, while still honoring explicit user resets.
+ */
+export function mergeDayRecords(existingRaw: any, incomingRaw: any, date: string): DailyRecord {
+  if (!existingRaw && !incomingRaw) return createBlankDay(date);
+  if (!existingRaw) return normalizeDayRecord(incomingRaw, date);
+  if (!incomingRaw) return normalizeDayRecord(existingRaw, date);
+
+  const a = normalizeDayRecord(existingRaw, date);
+  const b = normalizeDayRecord(incomingRaw, date);
+
+  const fa = a.fieldUpdatedAt || {};
+  const fb = b.fieldUpdatedAt || {};
+  const dayTsA = Date.parse(a.updatedAt || '') || 0;
+  const dayTsB = Date.parse(b.updatedAt || '') || 0;
+  const clearA = Number(a.clearedAt) || 0;
+  const clearB = Number(b.clearedAt) || 0;
+
+  const pick = <T>(key: string, valA: T, valB: T, nonDefA: boolean, nonDefB: boolean): T => {
+    const tsA = getEffectiveFieldTs(fa, dayTsA, clearA, key, nonDefA);
+    const tsB = getEffectiveFieldTs(fb, dayTsB, clearB, key, nonDefB);
+    if (tsA > tsB) return valA;
+    if (tsB > tsA) return valB;
+    return valB !== undefined ? valB : valA;
+  };
+
+  // 1. Prayers
+  const mergedPrayers: DailyPrayers = { ...createBlankDay(date).prayers };
+  const allPrayerKeys = new Set([...Object.keys(a.prayers || {}), ...Object.keys(b.prayers || {})]);
+  allPrayerKeys.forEach((k) => {
+    const vA = Number(a.prayers?.[k]) || 0;
+    const vB = Number(b.prayers?.[k]) || 0;
+    mergedPrayers[k] = pick(`prayer:${k}`, vA, vB, vA > 0, vB > 0);
+  });
+
+  // 2. Adhkar
+  const mergedAdhkar: DailyAdhkar = { ...createBlankDay(date).adhkar };
+  const allAdhkarKeys = new Set([...Object.keys(a.adhkar || {}), ...Object.keys(b.adhkar || {})]);
+  allAdhkarKeys.forEach((k) => {
+    const vA = Boolean(a.adhkar?.[k]);
+    const vB = Boolean(b.adhkar?.[k]);
+    mergedAdhkar[k] = pick(`adhkar:${k}`, vA, vB, vA, vB);
+  });
+
+  // 3. Core scalar habits (quran, sport, study, sleep, water, food, weight)
+  const quran = pick('quran', Number(a.quran) || 0, Number(b.quran) || 0, (Number(a.quran) || 0) > 0, (Number(b.quran) || 0) > 0);
+  const sport = pick('sport', Number(a.sport) || 0, Number(b.sport) || 0, (Number(a.sport) || 0) > 0, (Number(b.sport) || 0) > 0);
+  const study = pick('study', Number(a.study) || 0, Number(b.study) || 0, (Number(a.study) || 0) > 0, (Number(b.study) || 0) > 0);
+  const sleep = pick('sleep', Number(a.sleep) || 0, Number(b.sleep) || 0, (Number(a.sleep) || 0) > 0, (Number(b.sleep) || 0) > 0);
+  const water = pick('water', Number(a.water) || 0, Number(b.water) || 0, (Number(a.water) || 0) > 0, (Number(b.water) || 0) > 0);
+  const food = pick('food', Boolean(a.food), Boolean(b.food), Boolean(a.food), Boolean(b.food));
+  const weightA = typeof a.weight === 'string' ? a.weight : '';
+  const weightB = typeof b.weight === 'string' ? b.weight : '';
+  const weight = pick('weight', weightA, weightB, weightA.trim().length > 0, weightB.trim().length > 0);
+
+  // 4. Notes
+  const notes: DailyNotes = {
+    good: pick('note:good', a.notes?.good || '', b.notes?.good || '', Boolean(a.notes?.good?.trim()), Boolean(b.notes?.good?.trim())),
+    block: pick('note:block', a.notes?.block || '', b.notes?.block || '', Boolean(a.notes?.block?.trim()), Boolean(b.notes?.block?.trim())),
+    tomorrow: pick('note:tomorrow', a.notes?.tomorrow || '', b.notes?.tomorrow || '', Boolean(a.notes?.tomorrow?.trim()), Boolean(b.notes?.tomorrow?.trim())),
+  };
+
+  // 5. Custom values & custom notes
+  const customValues: Record<string, number> = {};
+  const allCustomValKeys = new Set([...Object.keys(a.customValues || {}), ...Object.keys(b.customValues || {})]);
+  allCustomValKeys.forEach((k) => {
+    const vA = Number(a.customValues?.[k]) || 0;
+    const vB = Number(b.customValues?.[k]) || 0;
+    customValues[k] = pick(`customVal:${k}`, vA, vB, vA > 0, vB > 0);
+  });
+
+  const customNotes: Record<string, string> = {};
+  const allCustomNoteKeys = new Set([...Object.keys(a.customNotes || {}), ...Object.keys(b.customNotes || {})]);
+  allCustomNoteKeys.forEach((k) => {
+    const vA = a.customNotes?.[k] || '';
+    const vB = b.customNotes?.[k] || '';
+    customNotes[k] = pick(`customNote:${k}`, vA, vB, vA.trim().length > 0, vB.trim().length > 0);
+  });
+
+  // 6. Habit Sub-Task Completions
+  const habitSubTaskCompletions: Record<string, Record<string, boolean>> = {};
+  const allHabitCompKeys = new Set([
+    ...Object.keys(a.habitSubTaskCompletions || {}),
+    ...Object.keys(b.habitSubTaskCompletions || {}),
+  ]);
+  allHabitCompKeys.forEach((hKey) => {
+    const mapA = a.habitSubTaskCompletions?.[hKey] || {};
+    const mapB = b.habitSubTaskCompletions?.[hKey] || {};
+    const subKeys = new Set([...Object.keys(mapA), ...Object.keys(mapB)]);
+    const mergedSub: Record<string, boolean> = {};
+    subKeys.forEach((sId) => {
+      const vA = Boolean(mapA[sId]);
+      const vB = Boolean(mapB[sId]);
+      mergedSub[sId] = pick(`sub:${hKey}:${sId}`, vA, vB, vA, vB);
+    });
+    habitSubTaskCompletions[hKey] = mergedSub;
+  });
+
+  // 7. Dismissed Task IDs & Daily Tasks
+  const mergedDismissed =
+    clearA > dayTsB
+      ? [...(a.dismissedTaskIds || [])]
+      : clearB > dayTsA
+        ? [...(b.dismissedTaskIds || [])]
+        : Array.from(new Set([...(a.dismissedTaskIds || []), ...(b.dismissedTaskIds || [])]));
+  const dismissedSet = new Set(mergedDismissed);
+
+  const taskMap = new Map<string, DailyHabitTask>();
+  const getTaskKey = (t: DailyHabitTask, idx: number) => t.sourceTaskId || t.id || `dt_${date}_${idx}`;
+
+  (a.tasks || []).forEach((t, idx) => {
+    const tk = getTaskKey(t, idx);
+    if (!dismissedSet.has(tk) && (!t.id || !dismissedSet.has(t.id))) {
+      taskMap.set(tk, t);
+    }
+  });
+  (b.tasks || []).forEach((t, idx) => {
+    const tk = getTaskKey(t, idx);
+    if (dismissedSet.has(tk) || (t.id && dismissedSet.has(t.id))) return;
+    const prev = taskMap.get(tk);
+    if (!prev) {
+      // Only add if not cleared after the other record's update
+      const tsTaskB = Number(fb[`task:${tk}`]) || (t.sourceTaskId ? 1 : dayTsB);
+      if (clearA > 0 && tsTaskB > 0 && clearA > tsTaskB && !t.sourceTaskId) {
+        return;
+      }
+      taskMap.set(tk, t);
+    } else {
+      const chosen = pick(`task:${tk}`, prev, t, Boolean(prev.d), Boolean(t.d));
+      taskMap.set(tk, chosen);
+    }
+  });
+
+  // 8. Merge fieldUpdatedAt metadata
+  const mergedFieldUpdatedAt: Record<string, number> = {};
+  const allMetaKeys = new Set([...Object.keys(fa), ...Object.keys(fb)]);
+  allMetaKeys.forEach((k) => {
+    const maxTs = Math.max(Number(fa[k]) || 0, Number(fb[k]) || 0);
+    if (maxTs > 0) mergedFieldUpdatedAt[k] = maxTs;
+  });
+
+  const mergedClearedAt = Math.max(clearA, clearB) || undefined;
+  const maxDayTs = Math.max(dayTsA, dayTsB, mergedClearedAt || 0);
+  const mergedUpdatedAt =
+    maxDayTs > 0
+      ? dayTsA >= dayTsB && a.updatedAt
+        ? a.updatedAt
+        : b.updatedAt || new Date(maxDayTs).toISOString()
+      : undefined;
+
+  return {
+    date,
+    prayers: mergedPrayers,
+    adhkar: mergedAdhkar,
+    quran,
+    sport,
+    study,
+    sleep,
+    water,
+    food,
+    weight,
+    tasks: Array.from(taskMap.values()),
+    dismissedTaskIds: mergedDismissed,
+    notes,
+    customValues,
+    customNotes,
+    habitSubTaskCompletions,
+    updatedAt: mergedUpdatedAt,
+    clearedAt: mergedClearedAt,
+    fieldUpdatedAt: mergedFieldUpdatedAt,
   };
 }
 
@@ -799,29 +1000,131 @@ function doesWorkTaskApplyToDate(task: Task, dateKey: string, todayKey: string, 
   return false;
 }
 
+const IDB_NAME = 'SmartReminderDailySystemDB_v1';
+const IDB_STORE = 'daily_state';
+const IDB_STATE_KEY = 'primary';
+
 class DailySystemService {
   private days: Record<string, DailyRecord> = {};
   private months: Record<string, MonthlyReview> = {};
   private settings: DailySettings = { ...DEFAULT_DAILY_SETTINGS };
   private listeners: Set<() => void> = new Set();
   private cloudSyncTimer: any = null;
+  private hasUnsyncedCloudChanges = false;
+  private idbPromise: Promise<IDBDatabase> | null = null;
 
   constructor() {
     this.loadFromStorage();
+    this.hydrateFromIndexedDBBackup();
+    this.registerUnloadSyncGuards();
+  }
+
+  private getIDB(): Promise<IDBDatabase> {
+    if (this.idbPromise) return this.idbPromise;
+    this.idbPromise = new Promise((resolve, reject) => {
+      if (typeof window === 'undefined' || !window.indexedDB) {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = (e) => {
+        const db = (e.target as IDBOpenDBRequest).result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    return this.idbPromise;
+  }
+
+  private saveToIndexedDBBackup(payload: any): void {
+    if (typeof window === 'undefined' || !window.indexedDB) return;
+    this.getIDB()
+      .then((db) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(payload, IDB_STATE_KEY);
+      })
+      .catch(() => {});
+  }
+
+  private hydrateFromIndexedDBBackup(): void {
+    if (typeof window === 'undefined' || !window.indexedDB) return;
+    this.getIDB()
+      .then((db) => {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(IDB_STATE_KEY);
+        req.onsuccess = () => {
+          const backup = req.result;
+          if (backup && backup.days) {
+            this.mergeFromCloud(backup, true);
+          }
+        };
+      })
+      .catch(() => {});
+  }
+
+  private registerUnloadSyncGuards(): void {
+    if (typeof window === 'undefined') return;
+    const flushNow = () => {
+      if (!this.hasUnsyncedCloudChanges) return;
+      clearTimeout(this.cloudSyncTimer);
+      this.cloudSyncTimer = null;
+      this.hasUnsyncedCloudChanges = false;
+      try {
+        // Save synchronously to localStorage one final time
+        this.saveToStorage();
+        // Fire lightweight keepalive POST (~10-15 KB) so reload/close never drops prayer or water updates
+        import('../config/api')
+          .then(({ getApiUrl }) => {
+            const bodyStr = JSON.stringify({
+              dailySystem: this.exportForCloud(),
+              deletedHabitIds: this.getDeletedHabitIds(),
+              sourceDevice: typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
+            });
+            if (bodyStr.length < 60000) {
+              fetch(getApiUrl('/api/sync?compact=1'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                body: bodyStr,
+                keepalive: true,
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      } catch {}
+    };
+
+    window.addEventListener('beforeunload', flushNow);
+    window.addEventListener('pagehide', flushNow);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          flushNow();
+        }
+      });
+    }
   }
 
   public triggerCloudSync() {
+    this.hasUnsyncedCloudChanges = true;
     clearTimeout(this.cloudSyncTimer);
     this.cloudSyncTimer = setTimeout(async () => {
+      this.cloudSyncTimer = null;
       try {
         const { vercelCloudSync } = await import('./vercelCloudSync');
-        vercelCloudSync.pushCurrentState({
-          dailySystem: this.exportForCloud(),
-        });
+        const ok = await vercelCloudSync.pushDailySystemDelta(
+          this.exportForCloud(),
+          this.getDeletedHabitIds()
+        );
+        if (ok) {
+          this.hasUnsyncedCloudChanges = false;
+        }
       } catch (err) {
         console.warn('DailySystem cloud push error:', err);
       }
-    }, 1200);
+    }, 250);
   }
 
   public subscribe(listener: () => void): () => void {
@@ -845,9 +1148,30 @@ class DailySystemService {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        this.days = parsed.days || {};
+        const loadedDays: Record<string, DailyRecord> = {};
+        if (parsed.days && typeof parsed.days === 'object') {
+          Object.keys(parsed.days).forEach((k) => {
+            loadedDays[k] = normalizeDayRecord(parsed.days[k], k);
+          });
+        }
+        this.days = loadedDays;
         this.months = parsed.months || {};
         this.settings = { ...DEFAULT_DAILY_SETTINGS, ...(parsed.settings || {}) };
+      }
+
+      // Seed default water & health sub-tasks quietly on boot (never inside React render)
+      const currentSubTasks = { ...(this.settings.habitSubTasks || {}) };
+      let seededSubTasks = false;
+      if (!Array.isArray(currentSubTasks.item_water) || currentSubTasks.item_water.length === 0) {
+        currentSubTasks.item_water = this.generateDefaultWaterSchedule(this.settings.water || 8);
+        seededSubTasks = true;
+      }
+      if (currentSubTasks.item_food === undefined) {
+        currentSubTasks.item_food = this.generateDefaultHealthRulesSchedule();
+        seededSubTasks = true;
+      }
+      if (seededSubTasks) {
+        this.settings = { ...this.settings, habitSubTasks: currentSubTasks };
       }
     } catch (e) {
       console.warn('Failed to load daily system from storage:', e);
@@ -856,29 +1180,175 @@ class DailySystemService {
 
   public saveToStorage() {
     if (typeof window === 'undefined') return;
+    const snapshot = {
+      days: this.days,
+      months: this.months,
+      settings: this.settings,
+    };
+    const serialized = JSON.stringify(snapshot);
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          days: this.days,
-          months: this.months,
-          settings: this.settings,
-        })
-      );
-      import('./appPersistenceService').then(({ appPersistenceService }) => {
-        appPersistenceService.triggerSave('daily_system');
-      }).catch(() => {});
+      localStorage.setItem(STORAGE_KEY, serialized);
     } catch (e) {
-      console.warn('Failed to save daily system to storage:', e);
+      // If localStorage hits quota due to duplicate master vault thumbnails, free the duplicate vault first and retry
+      try {
+        localStorage.removeItem('dr_abdelaziz_master_vault_v1');
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } catch (retryErr) {
+        console.warn('Failed to save daily system to localStorage:', retryErr);
+      }
     }
+
+    this.saveToIndexedDBBackup(snapshot);
+
+    import('./appPersistenceService')
+      .then(({ appPersistenceService }) => {
+        appPersistenceService.triggerSave('daily_system');
+      })
+      .catch(() => {});
   }
 
   public getDay(dateKey: string): DailyRecord {
     return normalizeDayRecord(this.days[dateKey], dateKey);
   }
 
+  private stampChangedFields(prev: DailyRecord, next: DailyRecord, now: number): Record<string, number> {
+    const fMap: Record<string, number> = { ...(prev.fieldUpdatedAt || {}), ...(next.fieldUpdatedAt || {}) };
+
+    const allP = new Set([...Object.keys(prev.prayers || {}), ...Object.keys(next.prayers || {})]);
+    allP.forEach((k) => {
+      if ((Number(prev.prayers?.[k]) || 0) !== (Number(next.prayers?.[k]) || 0)) {
+        fMap[`prayer:${k}`] = now;
+      }
+    });
+
+    const allA = new Set([...Object.keys(prev.adhkar || {}), ...Object.keys(next.adhkar || {})]);
+    allA.forEach((k) => {
+      if (Boolean(prev.adhkar?.[k]) !== Boolean(next.adhkar?.[k])) {
+        fMap[`adhkar:${k}`] = now;
+      }
+    });
+
+    if ((Number(prev.quran) || 0) !== (Number(next.quran) || 0)) fMap['quran'] = now;
+    if ((Number(prev.sport) || 0) !== (Number(next.sport) || 0)) fMap['sport'] = now;
+    if ((Number(prev.study) || 0) !== (Number(next.study) || 0)) fMap['study'] = now;
+    if ((Number(prev.sleep) || 0) !== (Number(next.sleep) || 0)) fMap['sleep'] = now;
+    if ((Number(prev.water) || 0) !== (Number(next.water) || 0)) fMap['water'] = now;
+    if (Boolean(prev.food) !== Boolean(next.food)) fMap['food'] = now;
+    if ((prev.weight || '') !== (next.weight || '')) fMap['weight'] = now;
+
+    if ((prev.notes?.good || '') !== (next.notes?.good || '')) fMap['note:good'] = now;
+    if ((prev.notes?.block || '') !== (next.notes?.block || '')) fMap['note:block'] = now;
+    if ((prev.notes?.tomorrow || '') !== (next.notes?.tomorrow || '')) fMap['note:tomorrow'] = now;
+
+    const allCV = new Set([...Object.keys(prev.customValues || {}), ...Object.keys(next.customValues || {})]);
+    allCV.forEach((k) => {
+      if ((Number(prev.customValues?.[k]) || 0) !== (Number(next.customValues?.[k]) || 0)) {
+        fMap[`customVal:${k}`] = now;
+      }
+    });
+
+    const allCN = new Set([...Object.keys(prev.customNotes || {}), ...Object.keys(next.customNotes || {})]);
+    allCN.forEach((k) => {
+      if ((prev.customNotes?.[k] || '') !== (next.customNotes?.[k] || '')) {
+        fMap[`customNote:${k}`] = now;
+      }
+    });
+
+    const allHC = new Set([
+      ...Object.keys(prev.habitSubTaskCompletions || {}),
+      ...Object.keys(next.habitSubTaskCompletions || {}),
+    ]);
+    allHC.forEach((hKey) => {
+      const pSub = prev.habitSubTaskCompletions?.[hKey] || {};
+      const nSub = next.habitSubTaskCompletions?.[hKey] || {};
+      const sIds = new Set([...Object.keys(pSub), ...Object.keys(nSub)]);
+      sIds.forEach((sId) => {
+        if (Boolean(pSub[sId]) !== Boolean(nSub[sId])) {
+          fMap[`sub:${hKey}:${sId}`] = now;
+        }
+      });
+    });
+
+    const prevTaskJson = new Map<string, string>();
+    (prev.tasks || []).forEach((t, i) => prevTaskJson.set(t.sourceTaskId || t.id || `dt_${prev.date}_${i}`, JSON.stringify(t)));
+    (next.tasks || []).forEach((t, i) => {
+      const tk = t.sourceTaskId || t.id || `dt_${next.date}_${i}`;
+      if (prevTaskJson.get(tk) !== JSON.stringify(t)) {
+        fMap[`task:${tk}`] = now;
+      }
+    });
+
+    return fMap;
+  }
+
+  /**
+   * Update specific fields of a day atomically against the latest in-memory record,
+   * stamping field-level timestamps and keeping water counter & water sub-tasks aligned.
+   */
+  public updateDayFields(dateKey: string, updates: Partial<DailyRecord>): DailyRecord {
+    const prev = this.getDay(dateKey);
+    const now = Date.now();
+    const next: DailyRecord = normalizeDayRecord({ ...prev, ...updates }, dateKey);
+    const fMap = this.stampChangedFields(prev, next, now);
+
+    // Ensure explicit updates to prayers/water/etc. always get stamped even if re-confirming value
+    if (updates.prayers) {
+      Object.keys(updates.prayers).forEach((k) => {
+        if (updates.prayers![k] !== prev.prayers[k]) {
+          fMap[`prayer:${k}`] = now;
+        }
+      });
+    }
+    if (updates.water !== undefined && updates.habitSubTaskCompletions === undefined) {
+      fMap['water'] = now;
+      // Keep water cup sub-tasks synchronized with the +/- stepper
+      const waterSubTasks = this.getSubTasksForHabit('item_water');
+      if (waterSubTasks.length > 0) {
+        const targetChecked = Math.max(0, Math.min(waterSubTasks.length, Math.round(next.water)));
+        const existingWaterComps = { ...(next.habitSubTaskCompletions?.item_water || {}) };
+        const checkedIds = waterSubTasks.filter((st) => Boolean(existingWaterComps[st.id])).map((st) => st.id);
+        const uncheckedIds = waterSubTasks.filter((st) => !existingWaterComps[st.id]).map((st) => st.id);
+
+        if (checkedIds.length < targetChecked) {
+          const toAdd = uncheckedIds.slice(0, targetChecked - checkedIds.length);
+          toAdd.forEach((id) => {
+            existingWaterComps[id] = true;
+            fMap[`sub:item_water:${id}`] = now;
+          });
+        } else if (checkedIds.length > targetChecked) {
+          const toRemove = checkedIds.slice(targetChecked);
+          toRemove.forEach((id) => {
+            existingWaterComps[id] = false;
+            fMap[`sub:item_water:${id}`] = now;
+          });
+        }
+
+        next.habitSubTaskCompletions = {
+          ...(next.habitSubTaskCompletions || {}),
+          item_water: existingWaterComps,
+        };
+      }
+    }
+
+    next.fieldUpdatedAt = fMap;
+    next.updatedAt = new Date(now).toISOString();
+
+    this.days[dateKey] = next;
+    this.saveToStorage();
+    this.notify();
+    this.triggerCloudSync();
+    return next;
+  }
+
   public setDay(record: DailyRecord, skipCloud = false) {
-    this.days[record.date] = record;
+    const normalized = normalizeDayRecord(record, record.date);
+    if (!skipCloud) {
+      const prev = this.getDay(record.date);
+      const now = Date.now();
+      normalized.fieldUpdatedAt = this.stampChangedFields(prev, normalized, now);
+      normalized.updatedAt = new Date(now).toISOString();
+    }
+    this.days[record.date] = normalized;
     this.saveToStorage();
     this.notify();
     if (!skipCloud) {
@@ -887,7 +1357,29 @@ class DailySystemService {
   }
 
   public clearDay(dateKey: string) {
-    delete this.days[dateKey];
+    const now = Date.now();
+    const blank = createBlankDay(dateKey);
+    blank.clearedAt = now;
+    blank.updatedAt = new Date(now).toISOString();
+    blank.fieldUpdatedAt = {
+      water: now,
+      quran: now,
+      sport: now,
+      study: now,
+      sleep: now,
+      food: now,
+      weight: now,
+      'note:good': now,
+      'note:block': now,
+      'note:tomorrow': now,
+    };
+    PRAYERS_LIST.forEach(([k]) => {
+      blank.fieldUpdatedAt![`prayer:${k}`] = now;
+    });
+    ADHKAR_LIST.forEach(([k]) => {
+      blank.fieldUpdatedAt![`adhkar:${k}`] = now;
+    });
+    this.days[dateKey] = blank;
     this.saveToStorage();
     this.notify();
     this.triggerCloudSync();
@@ -907,6 +1399,7 @@ class DailySystemService {
       customHabits: [...(this.settings.customHabits || [])],
       customNotePrompts: [...(this.settings.customNotePrompts || [])],
       builtInSchedules: { ...(this.settings.builtInSchedules || {}) },
+      habitSubTasks: { ...(this.settings.habitSubTasks || {}) },
       sportVideos: [...(this.settings.sportVideos || [])],
     };
   }
@@ -946,7 +1439,12 @@ class DailySystemService {
   }
 
   public updateSettings(newSettings: Partial<DailySettings>) {
-    this.settings = { ...DEFAULT_DAILY_SETTINGS, ...this.settings, ...newSettings };
+    this.settings = {
+      ...DEFAULT_DAILY_SETTINGS,
+      ...this.settings,
+      ...newSettings,
+      updatedAt: new Date().toISOString(),
+    };
     this.saveToStorage();
     this.notify();
     this.triggerCloudSync();
@@ -1121,17 +1619,12 @@ class DailySystemService {
     if (Array.isArray(list) && list.length > 0) {
       return [...list].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     }
-    // If water and not initialized, auto-generate default 8 cups
-    if (habitKey === 'item_water') {
-      const defs = this.generateDefaultWaterSchedule(this.settings.water || 8);
-      this.setSubTasksForHabit('item_water', defs);
-      return defs;
+    // Pure read-only fallback (never mutate or trigger notify() during React render)
+    if (habitKey === 'item_water' && list === undefined) {
+      return this.generateDefaultWaterSchedule(this.settings.water || 8);
     }
-    // If food/health rules and never initialized yet, auto-seed default health voice rules
     if (habitKey === 'item_food' && list === undefined) {
-      const defs = this.generateDefaultHealthRulesSchedule();
-      this.setSubTasksForHabit('item_food', defs);
-      return defs;
+      return this.generateDefaultHealthRulesSchedule();
     }
     return [];
   }
@@ -1186,7 +1679,7 @@ class DailySystemService {
       updates.water = completedCups;
     }
 
-    this.setDay({ ...day, ...updates });
+    this.updateDayFields(dateKey, updates);
     return nextState;
   }
 
@@ -1455,7 +1948,7 @@ class DailySystemService {
   }
 
   public setMonthReview(month: string, review: MonthlyReview) {
-    this.months[month] = review;
+    this.months[month] = { ...review, updatedAt: new Date().toISOString() };
     this.saveToStorage();
     this.notify();
     this.triggerCloudSync();
@@ -1544,46 +2037,134 @@ class DailySystemService {
     this.triggerCloudSync();
   }
 
-  public mergeFromCloud(cloudData: {
-    days?: Record<string, DailyRecord>;
-    months?: Record<string, MonthlyReview>;
-    settings?: DailySettings;
-  }) {
+  public mergeFromCloud(
+    cloudData: {
+      days?: Record<string, DailyRecord>;
+      months?: Record<string, MonthlyReview>;
+      settings?: DailySettings;
+    },
+    isLocalBackupHydration = false
+  ) {
     if (!cloudData) return;
     let changed = false;
+    let localAheadOfCloud = false;
 
-    if (cloudData.days) {
-      this.days = { ...this.days, ...cloudData.days };
-      changed = true;
+    if (cloudData.days && typeof cloudData.days === 'object') {
+      const allKeys = new Set([...Object.keys(this.days), ...Object.keys(cloudData.days)]);
+      const nextDays: Record<string, DailyRecord> = {};
+
+      allKeys.forEach((dateKey) => {
+        const localDay = this.days[dateKey];
+        const cloudDay = cloudData.days?.[dateKey];
+        const merged = mergeDayRecords(localDay, cloudDay, dateKey);
+        nextDays[dateKey] = merged;
+
+        if (!localDay || JSON.stringify(localDay) !== JSON.stringify(merged)) {
+          changed = true;
+        }
+        if (
+          !isLocalBackupHydration &&
+          localDay &&
+          (!cloudDay || JSON.stringify( normalizeDayRecord(cloudDay, dateKey) ) !== JSON.stringify(merged))
+        ) {
+          // Check if local user timestamps are newer than cloud's
+          const localMaxTs = Math.max(
+            0,
+            Date.parse(localDay.updatedAt || '') || 0,
+            localDay.clearedAt || 0,
+            ...Object.values(localDay.fieldUpdatedAt || {}).map((v) => Number(v) || 0)
+          );
+          const cloudMaxTs = cloudDay
+            ? Math.max(
+                0,
+                Date.parse(cloudDay.updatedAt || '') || 0,
+                cloudDay.clearedAt || 0,
+                ...Object.values(cloudDay.fieldUpdatedAt || {}).map((v) => Number(v) || 0)
+              )
+            : 0;
+          if (localMaxTs > cloudMaxTs) {
+            localAheadOfCloud = true;
+          }
+        }
+      });
+
+      this.days = nextDays;
     }
-    if (cloudData.months) {
-      this.months = { ...this.months, ...cloudData.months };
-      changed = true;
+
+    if (cloudData.months && typeof cloudData.months === 'object') {
+      const allMonths = new Set([...Object.keys(this.months), ...Object.keys(cloudData.months)]);
+      allMonths.forEach((mKey) => {
+        const locM = this.months[mKey];
+        const remM = cloudData.months?.[mKey];
+        if (!locM && remM) {
+          this.months[mKey] = remM;
+          changed = true;
+        } else if (locM && remM) {
+          const locTs = Date.parse(locM.updatedAt || '') || 0;
+          const remTs = Date.parse(remM.updatedAt || '') || 0;
+          if (remTs > locTs) {
+            this.months[mKey] = remM;
+            changed = true;
+          } else if (locTs > remTs && !isLocalBackupHydration) {
+            localAheadOfCloud = true;
+          }
+        }
+      });
     }
+
     if (cloudData.settings) {
       const deletedHabits = new Set(this.getDeletedHabitIds());
-      const rawHabits = cloudData.settings.customHabits || this.settings.customHabits || [];
-      const rawPrayers = cloudData.settings.customPrayers || this.settings.customPrayers || [];
-      const rawAdhkar = cloudData.settings.customAdhkar || this.settings.customAdhkar || [];
+      const locSetTs = Date.parse(this.settings.updatedAt || '') || 0;
+      const remSetTs = Date.parse(cloudData.settings.updatedAt || '') || 0;
+      const preferLocalSettings = locSetTs > remSetTs;
 
-      this.settings = {
+      const baseSettings = preferLocalSettings ? cloudData.settings : this.settings;
+      const newerSettings = preferLocalSettings ? this.settings : cloudData.settings;
+
+      const mergeById = <T extends { id: string }>(a: T[] = [], b: T[] = []) => {
+        const map = new Map<string, T>();
+        a.forEach((item) => {
+          if (item && item.id && !deletedHabits.has(item.id)) map.set(item.id, item);
+        });
+        b.forEach((item) => {
+          if (item && item.id && !deletedHabits.has(item.id)) map.set(item.id, { ...(map.get(item.id) || {}), ...item });
+        });
+        return Array.from(map.values());
+      };
+
+      const nextSettings: DailySettings = {
         ...DEFAULT_DAILY_SETTINGS,
-        ...this.settings,
-        ...cloudData.settings,
-        customHabits: rawHabits.filter((h) => h && h.id && !deletedHabits.has(h.id)),
-        customPrayers: rawPrayers.filter((p) => p && p.id && !deletedHabits.has(p.id)),
-        customAdhkar: rawAdhkar.filter((a) => a && a.id && !deletedHabits.has(a.id)),
+        ...baseSettings,
+        ...newerSettings,
+        customHabits: mergeById(baseSettings.customHabits, newerSettings.customHabits),
+        customPrayers: mergeById(baseSettings.customPrayers, newerSettings.customPrayers),
+        customAdhkar: mergeById(baseSettings.customAdhkar, newerSettings.customAdhkar),
         builtInSchedules: {
-          ...(this.settings.builtInSchedules || {}),
-          ...(cloudData.settings.builtInSchedules || {}),
+          ...(baseSettings.builtInSchedules || {}),
+          ...(newerSettings.builtInSchedules || {}),
+        },
+        habitSubTasks: {
+          ...(baseSettings.habitSubTasks || {}),
+          ...(newerSettings.habitSubTasks || {}),
         },
       };
-      changed = true;
+
+      if (JSON.stringify(this.settings) !== JSON.stringify(nextSettings)) {
+        this.settings = nextSettings;
+        changed = true;
+      }
+      if (preferLocalSettings && !isLocalBackupHydration) {
+        localAheadOfCloud = true;
+      }
     }
 
     if (changed) {
       this.saveToStorage();
       this.notify();
+    }
+
+    if (localAheadOfCloud) {
+      this.triggerCloudSync();
     }
   }
 

@@ -355,6 +355,66 @@ class VercelCloudSyncService {
   }
 
   /**
+   * Fast, lightweight (~1 KB) delta push exclusively for PrayerSettings changes
+   * (e.g. custom Duha / Qiyam times, city, or reciter) so cloud never reverts them.
+   */
+  public async pushPrayerSettingsDelta(prayerSettings: PrayerSettings): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+
+    if (!this.hasFetchedOnce) {
+      try {
+        await this.fetchFromCloud(true);
+      } catch {}
+    }
+
+    try {
+      const stamped: PrayerSettings = {
+        ...prayerSettings,
+        updatedAt: prayerSettings.updatedAt || new Date().toISOString(),
+      };
+
+      this.isPushing = true;
+      const res = await fetch(getApiUrl('/api/sync?compact=1'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        body: JSON.stringify({
+          prayerSettings: stamped,
+          sourceDevice:
+            typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
+        }),
+      });
+      this.isPushing = false;
+
+      if (!res.ok) return false;
+      const result = await res.json();
+
+      if (this.lastPayload) {
+        this.lastPayload = {
+          ...this.lastPayload,
+          prayerSettings: result?.prayerSettings || result?.data?.prayerSettings || stamped,
+          updatedAt: result?.updatedAt || this.lastPayload.updatedAt,
+        };
+      }
+      if (result?.updatedAt) {
+        this.lastKnownUpdate = result.updatedAt;
+      }
+
+      try {
+        const { appPersistenceService } = await import('./appPersistenceService');
+        appPersistenceService.triggerSave('prayer_settings_pushed');
+      } catch {}
+
+      return true;
+    } catch (err) {
+      this.isPushing = false;
+      console.warn('pushPrayerSettingsDelta warning:', err);
+      return false;
+    }
+  }
+
+  /**
    * Push the entire unified state (tasks, employees, scheduledMedia, dailySystem, etc.)
    * safely gathered from local stores, preventing any partial overwrite.
    */
@@ -373,6 +433,7 @@ class VercelCloudSyncService {
       const { athkarStorageService } = await import('./athkarStorageService');
       const { whatsappService } = await import('./whatsappService');
       const { masroufiService } = await import('./masroufiService');
+      const { prayerService } = await import('./prayerService');
 
       const tasks = partial?.tasks || taskService.getTasks();
       const employees = partial?.employees || taskService.getEmployees();
@@ -382,6 +443,7 @@ class VercelCloudSyncService {
       const athkar = partial?.athkar || athkarStorageService.exportState();
       const whatsappSettings = partial?.whatsappSettings || whatsappService.getSettings();
       const masroufi = partial?.masroufi || masroufiService.exportForCloud();
+      const currentPrayerSettings = partial?.prayerSettings || prayerService.getSettings();
 
       const deletedTaskIds = Array.from(
         new Set([...(partial?.deletedTaskIds || []), ...taskService.getDeletedTaskIds()])
@@ -408,7 +470,7 @@ class VercelCloudSyncService {
         athkar,
         masroufi,
         whatsappSettings,
-        prayerSettings: partial?.prayerSettings,
+        prayerSettings: currentPrayerSettings,
         audioSettings: partial?.audioSettings,
         deletedTaskIds,
         deletedEmployeeIds,
@@ -585,6 +647,7 @@ class VercelCloudSyncService {
       const { whatsappService } = await import('./whatsappService');
       const { dailySystemService } = await import('./dailySystemService');
       const { athkarStorageService } = await import('./athkarStorageService');
+      const { prayerService } = await import('./prayerService');
 
       const deletedTaskIds = taskService.getDeletedTaskIds();
       const deletedEmployeeIds = taskService.getDeletedEmployeeIds();
@@ -598,6 +661,7 @@ class VercelCloudSyncService {
         scheduledMedia: scheduledMedia.filter((m) => !audioStorageService.isScheduledDeleted(m.id)),
         mediaLibrary: mediaLibrary.filter((m) => !audioStorageService.isMediaDeleted(m.id)),
         whatsappSettings: whatsappService.getSettings(),
+        prayerSettings: prayerService.getSettings(),
         dailySystem: dailySystemService.exportForCloud(),
         athkar: athkarStorageService.exportState(),
         masroufi: masroufiService.exportForCloud(),

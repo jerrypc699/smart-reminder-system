@@ -261,10 +261,20 @@ export function App() {
         whatsappService.syncNativeWhatsAppAlarms(taskService.getTasks()).catch(console.warn);
       }
       if (cloudData.prayerSettings) {
-        setPrayerSettings(cloudData.prayerSettings);
-        try {
-          localStorage.setItem(PRAYER_SETTINGS_KEY, JSON.stringify(cloudData.prayerSettings));
-        } catch {}
+        const currentLocal = prayerService.getSettings();
+        const { merged, localIsNewer } = prayerService.mergePrayerSettings(
+          currentLocal,
+          cloudData.prayerSettings
+        );
+        if (JSON.stringify(merged) !== JSON.stringify(currentLocal)) {
+          setPrayerSettingsState(merged);
+          try {
+            localStorage.setItem(PRAYER_SETTINGS_KEY, JSON.stringify(merged));
+          } catch {}
+        }
+        if (localIsNewer) {
+          vercelCloudSync.pushPrayerSettingsDelta(merged).catch(console.warn);
+        }
       }
       if (cloudData.audioSettings) {
         setAudioSettings(cloudData.audioSettings);
@@ -373,6 +383,16 @@ export function App() {
           whatsappService.saveSettings(freshCloud.whatsappSettings, true);
           setWhatsappSettings(freshCloud.whatsappSettings);
         }
+        if (freshCloud.prayerSettings) {
+          const { merged } = prayerService.mergePrayerSettings(
+            prayerService.getSettings(),
+            freshCloud.prayerSettings
+          );
+          setPrayerSettingsState(merged);
+          try {
+            localStorage.setItem(PRAYER_SETTINGS_KEY, JSON.stringify(merged));
+          } catch {}
+        }
       }
 
       // 2. Upload any local unsynced files/blobs to cloud
@@ -399,15 +419,36 @@ export function App() {
     }).catch(console.warn);
   };
 
-  // Prayer Settings
-  const [prayerSettings, setPrayerSettings] = useState<PrayerSettings>(() => {
+  // Prayer Settings (with automatic timestamp & instant cloud sync on user changes)
+  const [prayerSettings, setPrayerSettingsState] = useState<PrayerSettings>(() => {
     try {
       const saved = localStorage.getItem(PRAYER_SETTINGS_KEY);
-      return saved ? JSON.parse(saved) : DEFAULT_PRAYER_SETTINGS;
+      return saved ? { ...DEFAULT_PRAYER_SETTINGS, ...JSON.parse(saved) } : DEFAULT_PRAYER_SETTINGS;
     } catch {
       return DEFAULT_PRAYER_SETTINGS;
     }
   });
+
+  const handleUpdatePrayerSettings: React.Dispatch<React.SetStateAction<PrayerSettings>> = useCallback(
+    (updater) => {
+      setPrayerSettingsState((prev) => {
+        const rawNext = typeof updater === 'function' ? updater(prev) : updater;
+        const stamped: PrayerSettings = {
+          ...DEFAULT_PRAYER_SETTINGS,
+          ...rawNext,
+          updatedAt: new Date().toISOString(),
+        };
+        try {
+          localStorage.setItem(PRAYER_SETTINGS_KEY, JSON.stringify(stamped));
+        } catch {}
+        NativeAlarmService.schedulePrayers(stamped).catch(console.warn);
+        vercelCloudSync.pushPrayerSettingsDelta(stamped).catch(console.warn);
+        cloudSyncService.syncPrayerSettings(stamped).catch(console.warn);
+        return stamped;
+      });
+    },
+    []
+  );
 
   // Audio Settings
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => {
@@ -1684,7 +1725,7 @@ export function App() {
   const handleResetAllData = () => {
     taskService.saveTasks(INITIAL_TASKS);
     setTasks(INITIAL_TASKS);
-    setPrayerSettings(DEFAULT_PRAYER_SETTINGS);
+    handleUpdatePrayerSettings(DEFAULT_PRAYER_SETTINGS);
   };
 
   const pendingTasksCount = tasks.filter((t) => t.status !== 'completed').length;
@@ -1754,7 +1795,7 @@ export function App() {
             nextPrayer={prayerCalc.nextPrayer}
             remainingTime={prayerCalc.remaining}
             prayerSettings={prayerSettings}
-            setPrayerSettings={setPrayerSettings}
+            setPrayerSettings={handleUpdatePrayerSettings}
             onPlayAzan={handlePlayAzanPreview}
             onStopAudio={handleStopAudio}
             isSpeaking={isSpeaking}
@@ -1810,7 +1851,7 @@ export function App() {
         {activeTab === 'settings' && (
           <SettingsView
             prayerSettings={prayerSettings}
-            setPrayerSettings={setPrayerSettings}
+            setPrayerSettings={handleUpdatePrayerSettings}
             audioSettings={audioSettings}
             setAudioSettings={setAudioSettings}
             onTestAudio={handleTestAudio}

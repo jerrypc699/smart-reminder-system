@@ -25,6 +25,7 @@ const triggeredTasks = new Set();
 let cachedTasks = [];
 let cachedScheduledMedia = [];
 let cachedWhatsAppSettings = null;
+let cachedPrayerSettings = null;
 let lastSyncTime = 0;
 
 function log(msg) {
@@ -107,6 +108,9 @@ async function syncFromCloud() {
       if (data.whatsappSettings) {
         cachedWhatsAppSettings = data.whatsappSettings;
       }
+      if (data.prayerSettings) {
+        cachedPrayerSettings = data.prayerSettings;
+      }
       lastSyncTime = Date.now();
     }
   } catch (err) {
@@ -126,8 +130,24 @@ function checkPrayers() {
   tomorrow.setDate(tomorrow.getDate() + 1);
   const tomorrowPrayerTimes = new PrayerTimes(CAIRO_COORDS, tomorrow, PARAMS);
   const nightDuration = tomorrowPrayerTimes.fajr.getTime() - prayerTimes.maghrib.getTime();
-  const qiyamDate = new Date(prayerTimes.maghrib.getTime() + Math.round(nightDuration * (2 / 3)));
-  const duhaDate = new Date(prayerTimes.sunrise.getTime() + 20 * 60 * 1000);
+
+  let qiyamDate = new Date(prayerTimes.maghrib.getTime() + Math.round(nightDuration * (2 / 3)));
+  if (cachedPrayerSettings?.qiyamTimeMode === 'custom' && cachedPrayerSettings.qiyamCustomTime) {
+    const [qhH, qhM] = String(cachedPrayerSettings.qiyamCustomTime).split(':').map((n) => parseInt(n, 10));
+    if (!isNaN(qhH) && !isNaN(qhM)) {
+      qiyamDate = new Date(now);
+      qiyamDate.setHours(qhH, qhM, 0, 0);
+    }
+  }
+
+  let duhaDate = new Date(prayerTimes.sunrise.getTime() + 20 * 60 * 1000);
+  if (cachedPrayerSettings?.duhaTimeMode === 'custom' && cachedPrayerSettings.duhaCustomTime) {
+    const [dhH, dhM] = String(cachedPrayerSettings.duhaCustomTime).split(':').map((n) => parseInt(n, 10));
+    if (!isNaN(dhH) && !isNaN(dhM)) {
+      duhaDate = new Date(now);
+      duhaDate.setHours(dhH, dhM, 0, 0);
+    }
+  }
 
   const prayers = [
     { id: 'fajr', name: 'الفجر', date: prayerTimes.fajr, isAzan: true },

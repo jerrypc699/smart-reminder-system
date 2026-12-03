@@ -642,7 +642,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         dailySystem: mergedDailySystem,
         athkar: body.athkar ? { ...(existingData.athkar || {}), ...body.athkar } : (existingData.athkar ?? null),
         whatsappSettings: body.whatsappSettings ?? existingData.whatsappSettings ?? null,
-        prayerSettings: body.prayerSettings ?? existingData.prayerSettings ?? null,
+        prayerSettings: (() => {
+          const exP = existingData.prayerSettings || null;
+          const inP = body.prayerSettings || null;
+          if (!exP) return inP;
+          if (!inP) return exP;
+          const exTs = Date.parse(exP.updatedAt || '') || 0;
+          const inTs = Date.parse(inP.updatedAt || '') || 0;
+          return exTs > inTs ? { ...inP, ...exP } : { ...exP, ...inP };
+        })(),
         audioSettings: body.audioSettings ?? existingData.audioSettings ?? null,
         updatedAt: new Date().toISOString(),
       };

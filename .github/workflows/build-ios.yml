@@ -48,31 +48,31 @@ jobs:
         run: |
           mkdir -p Payload
           cp -r build/App.xcarchive/Products/Applications/App.app Payload/
-          zip -r DrAbdelaziz-Reminder-v1.0.60.ipa Payload
-          cp DrAbdelaziz-Reminder-v1.0.60.ipa DrAbdelaziz-Reminder.ipa
+          zip -r DrAbdelaziz-Reminder-v1.0.61.ipa Payload
+          cp DrAbdelaziz-Reminder-v1.0.61.ipa DrAbdelaziz-Reminder.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAbdelaziz-Reminder-v1.0.60.ipa
-          path: DrAbdelaziz-Reminder-v1.0.60.ipa
+          name: DrAbdelaziz-Reminder-v1.0.61.ipa
+          path: DrAbdelaziz-Reminder-v1.0.61.ipa
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release v1.0.60
+      - name: Attach IPA to GitHub Release v1.0.61
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main')
         with:
-          tag_name: v1.0.60
-          name: "Dr. Abdelaziz Smart Reminder App v1.0.60"
+          tag_name: v1.0.61
+          name: "Dr. Abdelaziz Smart Reminder App v1.0.61"
           body: |
-            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.60
+            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.61
             
             التحديثات الجديدة:
-            - تثبيت وحفظ علامات الصلوات (بما فيها الفجر وقيام الليل) وعداد شرب الماء في «نظامي اليومي» بطوابع زمنية لكل بند لمنع مسحها عند إعادة التحميل أو المزامنة بين الأجهزة
+            - تثبيت التوقيت المخصص لصلاة الضحى وصلاة قيام الليل ومزامنته لحظياً عبر Cloudflare D1 لمنع رجوعه للتوقيت التلقائي الشرعي
+            - تثبيت وحفظ علامات الصلوات وعداد شرب الماء في «نظامي اليومي» بطوابع زمنية لكل بند لمنع مسحها عند إعادة التحميل أو المزامنة بين الأجهزة
             - إضافة خيار رفع مرفقات الفاتورة / الإيصال (صورة، PDF، مستندات...) أو تصوير الفاتورة مباشرة بالكاميرا عند تسجيل مصروف في «مصروفي»
-            - تحسين سرعة المزامنة السحابية عبر Cloudflare D1 ودعم إرسال التحديثات اللحظية حتى عند إغلاق أو تحديث الصفحة
           files: |
-            DrAbdelaziz-Reminder-v1.0.60.ipa
+            DrAbdelaziz-Reminder-v1.0.61.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -84,7 +84,7 @@ jobs:
           tag_name: latest
           name: "Dr. Abdelaziz Smart Reminder App (Latest)"
           files: |
-            DrAbdelaziz-Reminder-v1.0.60.ipa
+            DrAbdelaziz-Reminder-v1.0.61.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

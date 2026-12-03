@@ -80,11 +80,15 @@ export class PrayerService {
   }
 
   /**
-   * Save prayer settings to localStorage
+   * Save prayer settings to localStorage with authoritative updatedAt timestamp
    */
-  public saveSettings(partial: Partial<PrayerSettings>): PrayerSettings {
+  public saveSettings(partial: Partial<PrayerSettings>, keepTimestamp = false): PrayerSettings {
     const current = this.getSettings();
-    const updated: PrayerSettings = { ...current, ...partial };
+    const updated: PrayerSettings = {
+      ...current,
+      ...partial,
+      updatedAt: keepTimestamp && partial.updatedAt ? partial.updatedAt : new Date().toISOString(),
+    };
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         localStorage.setItem(PRAYER_SETTINGS_KEY, JSON.stringify(updated));
@@ -93,6 +97,45 @@ export class PrayerService {
       console.warn('[PrayerService] saveSettings error:', e);
     }
     return updated;
+  }
+
+  /**
+   * Timestamp-aware merge between local and cloud PrayerSettings so stale cloud settings
+   * never wipe custom Duha / Qiyam times back to automatic mode.
+   */
+  public mergePrayerSettings(
+    local: PrayerSettings,
+    remote?: PrayerSettings | null
+  ): { merged: PrayerSettings; localIsNewer: boolean } {
+    if (!remote) {
+      return { merged: local, localIsNewer: true };
+    }
+    const locTs = Date.parse(local?.updatedAt || '') || 0;
+    const remTs = Date.parse(remote?.updatedAt || '') || 0;
+
+    if (locTs > remTs) {
+      return { merged: local, localIsNewer: true };
+    }
+    if (remTs > locTs) {
+      return { merged: { ...DEFAULT_PRAYER_SETTINGS, ...remote }, localIsNewer: false };
+    }
+
+    // Both have no timestamp (legacy): preserve local if user configured custom Duha or Qiyam
+    const localHasCustom =
+      (local.duhaTimeMode === 'custom' && Boolean(local.duhaCustomTime)) ||
+      (local.qiyamTimeMode === 'custom' && Boolean(local.qiyamCustomTime));
+    const remoteHasCustom =
+      (remote.duhaTimeMode === 'custom' && Boolean(remote.duhaCustomTime)) ||
+      (remote.qiyamTimeMode === 'custom' && Boolean(remote.qiyamCustomTime));
+
+    if (localHasCustom && !remoteHasCustom) {
+      return {
+        merged: { ...DEFAULT_PRAYER_SETTINGS, ...remote, ...local, updatedAt: new Date().toISOString() },
+        localIsNewer: true,
+      };
+    }
+
+    return { merged: { ...DEFAULT_PRAYER_SETTINGS, ...local, ...remote }, localIsNewer: false };
   }
 
   /**

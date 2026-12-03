@@ -1156,21 +1156,23 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
                 type="button"
                 onClick={() => {
                   const targetLabel = editingPrayerTarget === 'duha' ? 'صلاة الضحى' : 'قيام الليل والتهجد';
+                  const nowIso = new Date().toISOString();
                   const updated: PrayerSettings = editingPrayerTarget === 'duha'
                     ? {
                         ...prayerSettings,
                         duhaTimeMode: 'auto',
-                        duhaCustomTime: undefined,
+                        duhaCustomTime: '',
+                        updatedAt: nowIso,
                       }
                     : {
                         ...prayerSettings,
                         qiyamTimeMode: 'auto',
-                        qiyamCustomTime: undefined,
+                        qiyamCustomTime: '',
+                        updatedAt: nowIso,
                       };
 
+                  prayerService.saveSettings(updated, true);
                   setPrayerSettings(updated);
-                  prayerService.saveSettings(updated);
-                  NativeAlarmService.schedulePrayers(updated).catch(console.warn);
                   setEditingPrayerTarget(null);
                   setActionToast(`✓ تم استرجاع التوقيت الشرعي التلقائي لـ ${targetLabel} وبرمجة منبه الهاتف بنجاح 🔄`);
                   setTimeout(() => setActionToast(''), 4500);
@@ -1185,23 +1187,25 @@ export const PrayerTimesView: React.FC<PrayerTimesViewProps> = ({
                 onClick={() => {
                   if (!customTimeInput) return;
                   const targetLabel = editingPrayerTarget === 'duha' ? 'صلاة الضحى' : 'قيام الليل والتهجد';
+                  const nowIso = new Date().toISOString();
                   const updated: PrayerSettings = editingPrayerTarget === 'duha'
                     ? {
                         ...prayerSettings,
                         duhaTimeMode: 'custom',
                         duhaCustomTime: customTimeInput,
+                        updatedAt: nowIso,
                       }
                     : {
                         ...prayerSettings,
                         qiyamTimeMode: 'custom',
                         qiyamCustomTime: customTimeInput,
+                        updatedAt: nowIso,
                       };
 
+                  prayerService.saveSettings(updated, true);
                   setPrayerSettings(updated);
-                  prayerService.saveSettings(updated);
-                  NativeAlarmService.schedulePrayers(updated).catch(console.warn);
                   setEditingPrayerTarget(null);
-                  setActionToast(`✓ تم ضبط توقيت ${targetLabel} على الساعة ${customTimeInput} وبرمجة منبه الهاتف بنجاح 🔔`);
+                  setActionToast(`✓ تم ضبط توقيت ${targetLabel} على الساعة ${customTimeInput} ومزامنته سحابياً بنجاح 🔔`);
                   setTimeout(() => setActionToast(''), 4500);
                 }}
                 className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg shadow-emerald-600/30 transition-all cursor-pointer"

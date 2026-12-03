@@ -590,7 +590,15 @@ async function handleSync(request, env) {
         };
       })(),
       whatsappSettings: body.whatsappSettings ?? existingData.whatsappSettings ?? null,
-      prayerSettings: body.prayerSettings ?? existingData.prayerSettings ?? null,
+      prayerSettings: (() => {
+        const exP = existingData.prayerSettings || null;
+        const inP = body.prayerSettings || null;
+        if (!exP) return inP;
+        if (!inP) return exP;
+        const exTs = Date.parse(exP.updatedAt || '') || 0;
+        const inTs = Date.parse(inP.updatedAt || '') || 0;
+        return exTs > inTs ? { ...inP, ...exP } : { ...exP, ...inP };
+      })(),
       audioSettings: body.audioSettings ?? existingData.audioSettings ?? null,
       updatedAt: new Date().toISOString(),
     };
@@ -613,6 +621,7 @@ async function handleSync(request, env) {
           platform: env.SMART_REMINDER_DB ? 'cloudflare-d1' : 'cloudflare-kv',
           updatedAt: existingData.updatedAt,
           dailySystem: payload.dailySystem,
+          prayerSettings: payload.prayerSettings,
         });
       }
       return jsonResponse({
@@ -635,6 +644,7 @@ async function handleSync(request, env) {
         platform,
         updatedAt: payload.updatedAt,
         dailySystem: payload.dailySystem,
+        prayerSettings: payload.prayerSettings,
       });
     }
 

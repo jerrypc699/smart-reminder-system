@@ -249,6 +249,7 @@ export interface PrayerSettings {
   duhaCustomTime?: string;
   qiyamTimeMode?: 'auto' | 'custom';
   qiyamCustomTime?: string;
+  updatedAt?: string;
 }
 
 export interface AudioSettings {
@@ -260,6 +261,7 @@ export interface AudioSettings {
   chimeSound: 'modern' | 'bell' | 'marimba' | 'soft';
   enableSoundEffects: boolean;
   soundMuted: boolean;
+  updatedAt?: string;
 }
 
 export interface ActiveAlert {

@@ -48,30 +48,30 @@ jobs:
         run: |
           mkdir -p Payload
           cp -r build/App.xcarchive/Products/Applications/App.app Payload/
-          zip -r DrAbdelaziz-Reminder-v1.0.62.ipa Payload
-          cp DrAbdelaziz-Reminder-v1.0.62.ipa DrAbdelaziz-Reminder.ipa
+          zip -r DrAbdelaziz-Reminder-v1.0.63.ipa Payload
+          cp DrAbdelaziz-Reminder-v1.0.63.ipa DrAbdelaziz-Reminder.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAbdelaziz-Reminder-v1.0.62.ipa
-          path: DrAbdelaziz-Reminder-v1.0.62.ipa
+          name: DrAbdelaziz-Reminder-v1.0.63.ipa
+          path: DrAbdelaziz-Reminder-v1.0.63.ipa
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release v1.0.62
+      - name: Attach IPA to GitHub Release v1.0.63
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main')
         with:
-          tag_name: v1.0.62
-          name: "Dr. Abdelaziz Smart Reminder App v1.0.62"
+          tag_name: v1.0.63
+          name: "Dr. Abdelaziz Smart Reminder App v1.0.63"
           body: |
-            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.62
+            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.63
             
             التحديثات الجديدة:
-            - إصلاح نهائي لمشكلة رجوع الفيديوهات المحذوفة في «مكتبة فيديوهات الأذكار والرقية والتلاوات» عبر إضافة سجل دائم للمحذوفات (Tombstones) ومزامنة فورية مع Cloudflare D1 لمنع عودتها من السحابة أو الأجهزة الأخرى
-            - تحديث قائمة فيديوهات الأذكار لحظياً عند المزامنة بين الأجهزة
+            - إصلاح زر «تضمين مهام العمل» في نافذة تصدير تقارير PDF (الفترة الزمنية المحددة / يوم محدد) لمنع إعادة ضبطه تلقائياً عند الضغط
+            - إصلاح نهائي لمشكلة رجوع الفيديوهات المحذوفة في «مكتبة فيديوهات الأذكار والرقية والتلاوات» عبر سجل المحذوفات الدائم
           files: |
-            DrAbdelaziz-Reminder-v1.0.62.ipa
+            DrAbdelaziz-Reminder-v1.0.63.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -83,7 +83,7 @@ jobs:
           tag_name: latest
           name: "Dr. Abdelaziz Smart Reminder App (Latest)"
           files: |
-            DrAbdelaziz-Reminder-v1.0.62.ipa
+            DrAbdelaziz-Reminder-v1.0.63.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

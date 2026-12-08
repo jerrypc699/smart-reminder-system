@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   FileText,
   X,
@@ -37,6 +37,8 @@ interface PdfExportModalProps {
 
 type TaskSelectionMode = 'all' | 'pending' | 'completed' | 'urgent' | 'custom';
 
+const EMPTY_EMPLOYEES: Employee[] = [];
+
 export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   isOpen,
   onClose,
@@ -46,7 +48,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   defaultScope = 'comprehensive',
   initialStartDateKey,
   initialEndDateKey,
-  employees = [],
+  employees = EMPTY_EMPLOYEES,
   initialEmployeeId,
 }) => {
   const [scope, setScope] = useState<'comprehensive' | 'daily_and_tasks' | 'tasks_only' | 'specific_day' | 'date_range'>(defaultScope);
@@ -127,9 +129,17 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
     }
   };
 
-  // Sync defaults when modal opens
+  const wasOpenRef = useRef(false);
+
+  // Sync defaults ONLY when modal transitions from closed -> open
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
+
     const targetEmpId = initialEmployeeId || '';
     setSelectedEmployeeFilter(targetEmpId);
     setStatusMessage(null);
@@ -573,15 +583,13 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setIncludeWorkTasks((prev) => {
-                        const next = !prev;
-                        if (next && scope === 'date_range') {
-                          const inRange = filterTasksForRange(startDateKey, endDateKey);
-                          setSelectedTaskIds(new Set(inRange.map((t) => t.id)));
-                          setSelectionMode('custom');
-                        }
-                        return next;
-                      });
+                      const next = !includeWorkTasks;
+                      setIncludeWorkTasks(next);
+                      if (next && scope === 'date_range') {
+                        const inRange = filterTasksForRange(startDateKey, endDateKey);
+                        setSelectedTaskIds(new Set(inRange.map((t) => t.id)));
+                        setSelectionMode('custom');
+                      }
                     }}
                     className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-2 transition-all cursor-pointer ${
                       includeWorkTasks

@@ -150,9 +150,16 @@ export const AthkarView: React.FC = () => {
     return allAthkar.filter((item) => item.category === 'custom' || item.isCustom).length;
   }, [allAthkar]);
 
-  // Initial Load
+  // Initial Load & live cloud sync updates
   useEffect(() => {
     loadData();
+    const unsub = vercelCloudSync.subscribe(() => {
+      setAthkarVideos(athkarStorageService.getAthkarVideos());
+      setAllAthkar(athkarStorageService.getAllAthkar());
+      setFavoriteIds(athkarStorageService.getFavorites());
+      setCategoryTitles(athkarStorageService.getCategoryTitles());
+    });
+    return () => unsub();
   }, []);
 
   const loadData = () => {

@@ -313,6 +313,7 @@ export interface AthkarVideoItem {
   thumbnail?: string;
   category?: AthkarCategory;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface AthkarItem {

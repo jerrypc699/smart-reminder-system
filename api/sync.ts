@@ -500,6 +500,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             );
           }
         }
+        if (data.athkar && Array.isArray(data.athkar.athkarVideos) && Array.isArray(data.athkar.deletedAthkarVideoIds)) {
+          const athkarVideoTomb = new Set<string>(data.athkar.deletedAthkarVideoIds);
+          data.athkar.athkarVideos = data.athkar.athkarVideos.filter((v: any) => v && v.id && !athkarVideoTomb.has(v.id));
+        }
       }
 
       return res.status(200).json(data);
@@ -640,7 +644,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         scheduledMedia: mergedScheduledMedia,
         mediaLibrary: mergedMediaLibrary,
         dailySystem: mergedDailySystem,
-        athkar: body.athkar ? { ...(existingData.athkar || {}), ...body.athkar } : (existingData.athkar ?? null),
+        athkar: (() => {
+          const prevA = existingData.athkar || null;
+          const incA = body.athkar || null;
+          if (!prevA && !incA) return null;
+          if (body.forceWipe) return null;
+          const delAthkarVideos = Array.from(
+            new Set<string>([
+              ...(Array.isArray(prevA?.deletedAthkarVideoIds) ? prevA.deletedAthkarVideoIds : []),
+              ...(Array.isArray(incA?.deletedAthkarVideoIds) ? incA.deletedAthkarVideoIds : []),
+            ])
+          );
+          const mergedHiddenIds = Array.from(
+            new Set<string>([
+              ...(Array.isArray(prevA?.hiddenAthkarIds) ? prevA.hiddenAthkarIds : []),
+              ...(Array.isArray(incA?.hiddenAthkarIds) ? incA.hiddenAthkarIds : []),
+            ])
+          );
+          return {
+            ...(prevA || {}),
+            ...(incA || {}),
+            athkarVideos: mergeItemsById(prevA?.athkarVideos || [], incA?.athkarVideos || [], delAthkarVideos),
+            deletedAthkarVideoIds: delAthkarVideos,
+            hiddenAthkarIds: mergedHiddenIds,
+          };
+        })(),
         whatsappSettings: body.whatsappSettings ?? existingData.whatsappSettings ?? null,
         prayerSettings: (() => {
           const exP = existingData.prayerSettings || null;

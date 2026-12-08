@@ -466,6 +466,10 @@ async function handleSync(request, env) {
           data.dailySystem.settings.customAdhkar = data.dailySystem.settings.customAdhkar.filter((a) => a && a.id && !habitTomb.has(a.id));
         }
       }
+      if (data.athkar && Array.isArray(data.athkar.athkarVideos) && Array.isArray(data.athkar.deletedAthkarVideoIds)) {
+        const athkarVideoTomb = new Set(data.athkar.deletedAthkarVideoIds);
+        data.athkar.athkarVideos = data.athkar.athkarVideos.filter((v) => v && v.id && !athkarVideoTomb.has(v.id));
+      }
     }
     return jsonResponse(data);
   }
@@ -568,7 +572,31 @@ async function handleSync(request, env) {
       scheduledMedia: mergedScheduledMedia,
       mediaLibrary: mergedMediaLibrary,
       dailySystem: mergedDailySystem,
-      athkar: body.athkar ? { ...(existingData.athkar || {}), ...body.athkar } : (existingData.athkar ?? null),
+      athkar: (() => {
+        const prevA = existingData.athkar || null;
+        const incA = body.athkar || null;
+        if (!prevA && !incA) return null;
+        if (body.forceWipe) return null;
+        const delAthkarVideos = Array.from(
+          new Set([
+            ...(Array.isArray(prevA?.deletedAthkarVideoIds) ? prevA.deletedAthkarVideoIds : []),
+            ...(Array.isArray(incA?.deletedAthkarVideoIds) ? incA.deletedAthkarVideoIds : []),
+          ])
+        );
+        const mergedHiddenIds = Array.from(
+          new Set([
+            ...(Array.isArray(prevA?.hiddenAthkarIds) ? prevA.hiddenAthkarIds : []),
+            ...(Array.isArray(incA?.hiddenAthkarIds) ? incA.hiddenAthkarIds : []),
+          ])
+        );
+        return {
+          ...(prevA || {}),
+          ...(incA || {}),
+          athkarVideos: mergeItemsById(prevA?.athkarVideos || [], incA?.athkarVideos || [], delAthkarVideos),
+          deletedAthkarVideoIds: delAthkarVideos,
+          hiddenAthkarIds: mergedHiddenIds,
+        };
+      })(),
       masroufi: (() => {
         const prevM = existingData.masroufi || null;
         const incM = body.masroufi || null;

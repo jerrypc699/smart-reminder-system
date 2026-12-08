@@ -26,6 +26,7 @@ class AthkarStorageService {
   private readonly PROGRESS_KEY = 'dr_abdelaziz_athkar_progress';
   private readonly FLOATING_SETTINGS_KEY = 'dr_abdelaziz_floating_dhikr_settings';
   private readonly ATHKAR_VIDEOS_KEY = 'dr_abdelaziz_athkar_videos';
+  private readonly DELETED_ATHKAR_VIDEOS_KEY = 'dr_abdelaziz_deleted_athkar_video_ids';
   private readonly ATHKAR_OVERRIDES_KEY = 'dr_abdelaziz_athkar_overrides';
   private readonly HIDDEN_ATHKAR_KEY = 'dr_abdelaziz_hidden_athkar_ids';
   private readonly CATEGORY_TITLES_KEY = 'dr_abdelaziz_athkar_category_titles';
@@ -149,9 +150,9 @@ class AthkarStorageService {
   }
 
   // 1c. Athkar Videos Studio CRUD
-  public getAthkarVideos(): AthkarVideoItem[] {
+  public getDeletedAthkarVideoIds(): string[] {
     try {
-      const raw = localStorage.getItem(this.ATHKAR_VIDEOS_KEY);
+      const raw = localStorage.getItem(this.DELETED_ATHKAR_VIDEOS_KEY);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
@@ -159,20 +160,65 @@ class AthkarStorageService {
     }
   }
 
+  public markAthkarVideosDeleted(ids: string[]): void {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const merged = Array.from(new Set([...this.getDeletedAthkarVideoIds(), ...ids.filter(Boolean)]));
+    try {
+      localStorage.setItem(this.DELETED_ATHKAR_VIDEOS_KEY, JSON.stringify(merged));
+    } catch { }
+    const deletedSet = new Set(merged);
+    try {
+      const raw = localStorage.getItem(this.ATHKAR_VIDEOS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter((v: AthkarVideoItem) => v && v.id && !deletedSet.has(v.id));
+        localStorage.setItem(this.ATHKAR_VIDEOS_KEY, JSON.stringify(filtered));
+      }
+    } catch { }
+  }
+
+  public getAthkarVideos(): AthkarVideoItem[] {
+    try {
+      const raw = localStorage.getItem(this.ATHKAR_VIDEOS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(parsed)) return [];
+      const deletedSet = new Set(this.getDeletedAthkarVideoIds());
+      return parsed.filter((v: AthkarVideoItem) => v && v.id && !deletedSet.has(v.id));
+    } catch {
+      return [];
+    }
+  }
+
   public addAthkarVideo(video: AthkarVideoItem): AthkarVideoItem {
-    const list = this.getAthkarVideos();
-    list.unshift(video);
+    // If this exact ID was previously tombstoned, clear it from tombstones
+    const deleted = this.getDeletedAthkarVideoIds();
+    if (deleted.includes(video.id)) {
+      try {
+        localStorage.setItem(
+          this.DELETED_ATHKAR_VIDEOS_KEY,
+          JSON.stringify(deleted.filter((id) => id !== video.id))
+        );
+      } catch { }
+    }
+    const list = this.getAthkarVideos().filter((v) => v.id !== video.id);
+    const itemToSave: AthkarVideoItem = {
+      ...video,
+      updatedAt: video.updatedAt || new Date().toISOString(),
+    };
+    list.unshift(itemToSave);
     try {
       localStorage.setItem(this.ATHKAR_VIDEOS_KEY, JSON.stringify(list));
     } catch (e) {
       console.warn('Failed saving athkar video:', e);
     }
     this.triggerCloudSync();
-    return video;
+    return itemToSave;
   }
 
   public updateAthkarVideo(id: string, updates: Partial<AthkarVideoItem>): void {
-    const list = this.getAthkarVideos().map((v) => (v.id === id ? { ...v, ...updates } : v));
+    const list = this.getAthkarVideos().map((v) =>
+      v.id === id ? { ...v, ...updates, updatedAt: new Date().toISOString() } : v
+    );
     try {
       localStorage.setItem(this.ATHKAR_VIDEOS_KEY, JSON.stringify(list));
     } catch { }
@@ -180,11 +226,8 @@ class AthkarStorageService {
   }
 
   public deleteAthkarVideo(id: string): void {
-    const list = this.getAthkarVideos().filter((v) => v.id !== id);
-    try {
-      localStorage.setItem(this.ATHKAR_VIDEOS_KEY, JSON.stringify(list));
-    } catch { }
-    this.triggerCloudSync();
+    this.markAthkarVideosDeleted([id]);
+    this.triggerCloudSync(true);
   }
 
   // 2. Custom Athkar CRUD
@@ -421,10 +464,10 @@ class AthkarStorageService {
   }
 
   private syncTimer: any = null;
-  public triggerCloudSync(): void {
+  public triggerCloudSync(immediate = false): void {
     if (typeof window === 'undefined') return;
     clearTimeout(this.syncTimer);
-    this.syncTimer = setTimeout(async () => {
+    const runSync = async () => {
       try {
         const { vercelCloudSync } = await import('./vercelCloudSync');
         vercelCloudSync.pushCurrentState({ athkar: this.exportState() }).catch(console.warn);
@@ -433,7 +476,12 @@ class AthkarStorageService {
       } catch (err) {
         console.warn('Athkar sync error:', err);
       }
-    }, 1000);
+    };
+    if (immediate) {
+      runSync();
+    } else {
+      this.syncTimer = setTimeout(runSync, 1000);
+    }
   }
 
   public exportState(): {
@@ -445,6 +493,7 @@ class AthkarStorageService {
     progress: Record<string, number>;
     floatingSettings: FloatingDhikrSettings;
     athkarVideos: AthkarVideoItem[];
+    deletedAthkarVideoIds: string[];
     athkarOverrides: Record<string, Partial<AthkarItem>>;
     hiddenAthkarIds: string[];
     categoryTitles: Record<string, string>;
@@ -458,6 +507,7 @@ class AthkarStorageService {
       progress: this.getProgress(),
       floatingSettings: this.getFloatingSettings(),
       athkarVideos: this.getAthkarVideos(),
+      deletedAthkarVideoIds: this.getDeletedAthkarVideoIds(),
       athkarOverrides: this.getAthkarOverrides(),
       hiddenAthkarIds: this.getHiddenAthkarIds(),
       categoryTitles: this.getCategoryTitles(),
@@ -501,12 +551,27 @@ class AthkarStorageService {
       if (data.floatingSettings) {
         this.saveFloatingSettings(data.floatingSettings);
       }
+      if (Array.isArray(data.deletedAthkarVideoIds) && data.deletedAthkarVideoIds.length > 0) {
+        this.markAthkarVideosDeleted(data.deletedAthkarVideoIds);
+      }
       if (Array.isArray(data.athkarVideos)) {
+        const deletedVideoSet = new Set(this.getDeletedAthkarVideoIds());
         const existingVideos = this.getAthkarVideos();
         const vMap = new Map<string, AthkarVideoItem>();
-        existingVideos.forEach((v) => vMap.set(v.id, v));
+        existingVideos.forEach((v) => {
+          if (v && v.id && !deletedVideoSet.has(v.id)) vMap.set(v.id, v);
+        });
         data.athkarVideos.forEach((v: AthkarVideoItem) => {
-          if (v && v.id) vMap.set(v.id, v);
+          if (v && v.id && !deletedVideoSet.has(v.id)) {
+            const prev = vMap.get(v.id);
+            if (!prev) {
+              vMap.set(v.id, v);
+            } else {
+              const prevTs = Date.parse(prev.updatedAt || prev.createdAt || '') || 0;
+              const incTs = Date.parse(v.updatedAt || v.createdAt || '') || 0;
+              vMap.set(v.id, prevTs > incTs ? { ...v, ...prev } : { ...prev, ...v });
+            }
+          }
         });
         localStorage.setItem(this.ATHKAR_VIDEOS_KEY, JSON.stringify(Array.from(vMap.values())));
       }

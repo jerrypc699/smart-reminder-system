@@ -33,6 +33,8 @@ export interface MasterVault {
     scheduledIds: string[];
     mediaIds: string[];
     habitIds: string[];
+    athkarVideoIds?: string[];
+    customAthkarIds?: string[];
   };
 }
 
@@ -184,6 +186,8 @@ class AppPersistenceService {
       scheduledIds: audioStorageService.getDeletedScheduledIds(),
       mediaIds: audioStorageService.getDeletedMediaIds(),
       habitIds: dailySystemService.getDeletedHabitIds(),
+      athkarVideoIds: athkarStorageService.getDeletedAthkarVideoIds(),
+      customAthkarIds: athkarStorageService.getDeletedCustomAthkarIds(),
     };
 
     return {
@@ -274,6 +278,8 @@ class AppPersistenceService {
         if (Array.isArray(vault.tombstones.scheduledIds)) audioStorageService.markMultipleScheduledDeleted(vault.tombstones.scheduledIds);
         if (Array.isArray(vault.tombstones.mediaIds)) audioStorageService.markMultipleMediaDeleted(vault.tombstones.mediaIds);
         if (Array.isArray(vault.tombstones.habitIds)) dailySystemService.markMultipleHabitsDeleted(vault.tombstones.habitIds);
+        if (Array.isArray(vault.tombstones.athkarVideoIds)) athkarStorageService.markAthkarVideosDeleted(vault.tombstones.athkarVideoIds);
+        if (Array.isArray(vault.tombstones.customAthkarIds)) athkarStorageService.markCustomAthkarDeleted(vault.tombstones.customAthkarIds);
       }
 
       // 2. Restore Tasks

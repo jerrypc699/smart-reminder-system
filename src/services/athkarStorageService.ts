@@ -27,6 +27,8 @@ class AthkarStorageService {
   private readonly FLOATING_SETTINGS_KEY = 'dr_abdelaziz_floating_dhikr_settings';
   private readonly ATHKAR_VIDEOS_KEY = 'dr_abdelaziz_athkar_videos';
   private readonly DELETED_ATHKAR_VIDEOS_KEY = 'dr_abdelaziz_deleted_athkar_video_ids';
+  private readonly DELETED_CUSTOM_ATHKAR_KEY = 'dr_abdelaziz_deleted_custom_athkar_ids';
+  private readonly FAVORITES_UPDATED_AT_KEY = 'dr_abdelaziz_favorite_athkar_updated_at';
   private readonly ATHKAR_OVERRIDES_KEY = 'dr_abdelaziz_athkar_overrides';
   private readonly HIDDEN_ATHKAR_KEY = 'dr_abdelaziz_hidden_athkar_ids';
   private readonly CATEGORY_TITLES_KEY = 'dr_abdelaziz_athkar_category_titles';
@@ -100,7 +102,7 @@ class AthkarStorageService {
       } catch (e) {
         console.warn('Failed hiding built-in dhikr:', e);
       }
-      this.triggerCloudSync();
+      this.triggerCloudSync(true);
     }
   }
 
@@ -111,7 +113,7 @@ class AthkarStorageService {
       try {
         localStorage.setItem(this.ATHKAR_OVERRIDES_KEY, JSON.stringify(overrides));
       } catch { }
-      this.triggerCloudSync();
+      this.triggerCloudSync(true);
     }
   }
 
@@ -216,7 +218,11 @@ class AthkarStorageService {
   }
 
   public updateAthkarVideo(id: string, updates: Partial<AthkarVideoItem>): void {
-    const list = this.getAthkarVideos().map((v) =>
+    // Guard: NEVER resurrect or sync a video that was already deleted
+    if (this.getDeletedAthkarVideoIds().includes(id)) return;
+    const current = this.getAthkarVideos();
+    if (!current.some((v) => v.id === id)) return;
+    const list = current.map((v) =>
       v.id === id ? { ...v, ...updates, updatedAt: new Date().toISOString() } : v
     );
     try {
@@ -226,8 +232,44 @@ class AthkarStorageService {
   }
 
   public deleteAthkarVideo(id: string): void {
+    const existing = this.getAthkarVideos().find((v) => v.id === id);
     this.markAthkarVideosDeleted([id]);
+    // If this video was uploaded directly to Athkar Studio (id === mediaId), also remove its media entry so it doesn't linger or re-appear
+    if (existing && existing.mediaId && existing.mediaId === existing.id) {
+      import('./audioStorageService')
+        .then(({ audioStorageService }) => {
+          audioStorageService.deleteMediaFile(existing.mediaId!).catch(() => {});
+        })
+        .catch(() => {});
+    }
     this.triggerCloudSync(true);
+  }
+
+  public getDeletedCustomAthkarIds(): string[] {
+    try {
+      const raw = localStorage.getItem(this.DELETED_CUSTOM_ATHKAR_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public markCustomAthkarDeleted(ids: string[]): void {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const merged = Array.from(new Set([...this.getDeletedCustomAthkarIds(), ...ids.filter(Boolean)]));
+    try {
+      localStorage.setItem(this.DELETED_CUSTOM_ATHKAR_KEY, JSON.stringify(merged));
+    } catch { }
+    const deletedSet = new Set(merged);
+    try {
+      const raw = localStorage.getItem(this.CUSTOM_ATHKAR_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter((item: AthkarItem) => item && item.id && !deletedSet.has(item.id));
+        localStorage.setItem(this.CUSTOM_ATHKAR_KEY, JSON.stringify(filtered));
+      }
+    } catch { }
   }
 
   // 2. Custom Athkar CRUD
@@ -268,17 +310,21 @@ class AthkarStorageService {
   ];
 
   public getCustomAthkar(): AthkarItem[] {
+    const deletedSet = new Set(this.getDeletedCustomAthkarIds());
     try {
       const data = localStorage.getItem(this.CUSTOM_ATHKAR_KEY);
       if (data) {
         const parsed = JSON.parse(data);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item: AthkarItem) => item && item.id && !deletedSet.has(item.id));
+        }
       }
       // Seed default custom athkar so Dr. Abdelaziz immediately sees custom door in action
-      localStorage.setItem(this.CUSTOM_ATHKAR_KEY, JSON.stringify(this.DEFAULT_CUSTOM_ATHKAR));
-      return this.DEFAULT_CUSTOM_ATHKAR;
+      const initial = this.DEFAULT_CUSTOM_ATHKAR.filter((item) => !deletedSet.has(item.id));
+      localStorage.setItem(this.CUSTOM_ATHKAR_KEY, JSON.stringify(initial));
+      return initial;
     } catch {
-      return this.DEFAULT_CUSTOM_ATHKAR;
+      return this.DEFAULT_CUSTOM_ATHKAR.filter((item) => !deletedSet.has(item.id));
     }
   }
 
@@ -301,13 +347,8 @@ class AthkarStorageService {
   }
 
   public deleteCustomDhikr(id: string): void {
-    const list = this.getCustomAthkar().filter((item) => item.id !== id);
-    try {
-      localStorage.setItem(this.CUSTOM_ATHKAR_KEY, JSON.stringify(list));
-    } catch (e) {
-      console.warn('Failed deleting custom dhikr:', e);
-    }
-    this.triggerCloudSync();
+    this.markCustomAthkarDeleted([id]);
+    this.triggerCloudSync(true);
   }
 
   public updateCustomDhikr(id: string, updates: Partial<AthkarItem>): boolean {
@@ -352,7 +393,9 @@ class AthkarStorageService {
     }
     try {
       localStorage.setItem(this.FAVORITES_KEY, JSON.stringify(favs));
+      localStorage.setItem(this.FAVORITES_UPDATED_AT_KEY, new Date().toISOString());
     } catch { }
+    this.triggerCloudSync();
     return isNowFav;
   }
 
@@ -371,6 +414,7 @@ class AthkarStorageService {
     try {
       localStorage.setItem(this.TOTAL_TASBEEH_KEY, next.toString());
     } catch { }
+    this.triggerCloudSync(false, 2500);
     return next;
   }
 
@@ -393,6 +437,7 @@ class AthkarStorageService {
     try {
       localStorage.setItem(this.DAILY_TASBEEH_KEY, JSON.stringify({ count: newCount, date: today }));
     } catch { }
+    this.triggerCloudSync(false, 2500);
     return newCount;
   }
 
@@ -412,6 +457,7 @@ class AthkarStorageService {
       try {
         localStorage.setItem(this.CUSTOM_PRESETS_KEY, JSON.stringify(presets));
       } catch { }
+      this.triggerCloudSync();
     }
     return presets;
   }
@@ -426,10 +472,13 @@ class AthkarStorageService {
     }
   }
 
-  public saveProgress(progress: Record<string, number>): void {
+  public saveProgress(progress: Record<string, number>, skipSync = false): void {
     try {
       localStorage.setItem(this.PROGRESS_KEY, JSON.stringify(progress));
     } catch { }
+    if (!skipSync) {
+      this.triggerCloudSync(false, 2000);
+    }
   }
 
   public resetProgressForCategory(category: string, items: AthkarItem[]): Record<string, number> {
@@ -453,24 +502,30 @@ class AthkarStorageService {
     }
   }
 
-  public saveFloatingSettings(settings: Partial<FloatingDhikrSettings>): FloatingDhikrSettings {
+  public saveFloatingSettings(settings: Partial<FloatingDhikrSettings>, skipSync = false): FloatingDhikrSettings {
     const current = this.getFloatingSettings();
     const updated = { ...current, ...settings };
     try {
       localStorage.setItem(this.FLOATING_SETTINGS_KEY, JSON.stringify(updated));
     } catch { }
-    this.triggerCloudSync();
+    if (!skipSync) {
+      this.triggerCloudSync();
+    }
     return updated;
   }
 
   private syncTimer: any = null;
-  public triggerCloudSync(immediate = false): void {
+  public triggerCloudSync(immediate = false, delayMs = 900): void {
     if (typeof window === 'undefined') return;
     clearTimeout(this.syncTimer);
     const runSync = async () => {
       try {
         const { vercelCloudSync } = await import('./vercelCloudSync');
-        vercelCloudSync.pushCurrentState({ athkar: this.exportState() }).catch(console.warn);
+        vercelCloudSync.pushCurrentState({
+          athkar: this.exportState(),
+          deletedAthkarVideoIds: this.getDeletedAthkarVideoIds(),
+          deletedCustomAthkarIds: this.getDeletedCustomAthkarIds(),
+        }).catch(console.warn);
         const { appPersistenceService } = await import('./appPersistenceService');
         appPersistenceService.triggerSave('athkar_change');
       } catch (err) {
@@ -480,13 +535,15 @@ class AthkarStorageService {
     if (immediate) {
       runSync();
     } else {
-      this.syncTimer = setTimeout(runSync, 1000);
+      this.syncTimer = setTimeout(runSync, delayMs);
     }
   }
 
   public exportState(): {
     customAthkar: AthkarItem[];
+    deletedCustomAthkarIds: string[];
     favorites: string[];
+    favoritesUpdatedAt?: string;
     totalTasbeeh: number;
     dailyTasbeeh: { count: number; date: string };
     customPresets: string[];
@@ -498,9 +555,15 @@ class AthkarStorageService {
     hiddenAthkarIds: string[];
     categoryTitles: Record<string, string>;
   } {
+    let favoritesUpdatedAt: string | undefined;
+    try {
+      favoritesUpdatedAt = localStorage.getItem(this.FAVORITES_UPDATED_AT_KEY) || undefined;
+    } catch {}
     return {
       customAthkar: this.getCustomAthkar(),
+      deletedCustomAthkarIds: this.getDeletedCustomAthkarIds(),
       favorites: this.getFavorites(),
+      favoritesUpdatedAt,
       totalTasbeeh: this.getTotalTasbeeh(),
       dailyTasbeeh: this.getDailyTasbeeh(),
       customPresets: this.getCustomTasbeehPresets(),
@@ -517,18 +580,31 @@ class AthkarStorageService {
   public importState(data: any): void {
     if (!data) return;
     try {
+      if (Array.isArray(data.deletedCustomAthkarIds) && data.deletedCustomAthkarIds.length > 0) {
+        this.markCustomAthkarDeleted(data.deletedCustomAthkarIds);
+      }
       if (Array.isArray(data.customAthkar)) {
+        const delCustomSet = new Set(this.getDeletedCustomAthkarIds());
         const existing = this.getCustomAthkar();
         const map = new Map<string, AthkarItem>();
-        existing.forEach((item) => map.set(item.id, item));
+        existing.forEach((item) => {
+          if (item && item.id && !delCustomSet.has(item.id)) map.set(item.id, item);
+        });
         data.customAthkar.forEach((item: AthkarItem) => {
-          if (item && item.id) map.set(item.id, item);
+          if (item && item.id && !delCustomSet.has(item.id)) map.set(item.id, item);
         });
         localStorage.setItem(this.CUSTOM_ATHKAR_KEY, JSON.stringify(Array.from(map.values())));
       }
       if (Array.isArray(data.favorites)) {
-        const mergedFavs = Array.from(new Set([...this.getFavorites(), ...data.favorites]));
-        localStorage.setItem(this.FAVORITES_KEY, JSON.stringify(mergedFavs));
+        const localFavTs = Date.parse(localStorage.getItem(this.FAVORITES_UPDATED_AT_KEY) || '') || 0;
+        const incFavTs = Date.parse(data.favoritesUpdatedAt || '') || 0;
+        if (incFavTs > localFavTs) {
+          localStorage.setItem(this.FAVORITES_KEY, JSON.stringify(data.favorites));
+          localStorage.setItem(this.FAVORITES_UPDATED_AT_KEY, data.favoritesUpdatedAt);
+        } else if (localFavTs === 0) {
+          const mergedFavs = Array.from(new Set([...this.getFavorites(), ...data.favorites]));
+          localStorage.setItem(this.FAVORITES_KEY, JSON.stringify(mergedFavs));
+        }
       }
       if (typeof data.totalTasbeeh === 'number' && data.totalTasbeeh > this.getTotalTasbeeh()) {
         localStorage.setItem(this.TOTAL_TASBEEH_KEY, data.totalTasbeeh.toString());
@@ -546,10 +622,10 @@ class AthkarStorageService {
       if (data.progress && typeof data.progress === 'object') {
         const currentProgress = this.getProgress();
         const mergedProgress = { ...currentProgress, ...data.progress };
-        this.saveProgress(mergedProgress);
+        this.saveProgress(mergedProgress, true);
       }
       if (data.floatingSettings) {
-        this.saveFloatingSettings(data.floatingSettings);
+        this.saveFloatingSettings(data.floatingSettings, true);
       }
       if (Array.isArray(data.deletedAthkarVideoIds) && data.deletedAthkarVideoIds.length > 0) {
         this.markAthkarVideosDeleted(data.deletedAthkarVideoIds);

@@ -20,12 +20,16 @@ export interface CloudSyncPayload {
   deletedScheduledIds?: string[];
   deletedHabitIds?: string[];
   deletedMediaIds?: string[];
+  deletedAthkarVideoIds?: string[];
+  deletedCustomAthkarIds?: string[];
   tombstones?: {
     taskIds?: string[];
     employeeIds?: string[];
     scheduledIds?: string[];
     habitIds?: string[];
     mediaIds?: string[];
+    athkarVideoIds?: string[];
+    customAthkarIds?: string[];
   };
   forceWipe?: boolean;
 }
@@ -47,21 +51,37 @@ class VercelCloudSyncService {
   private isPushing: boolean = false;
   private hasFetchedOnce: boolean = false;
   private listeners: Set<(payload: CloudSyncPayload) => void> = new Set();
-  private pendingPush: Promise<boolean> | null = null;
+  private pushQueue: Promise<any> = Promise.resolve();
+  private localMutationSeq: number = 0;
+  private hasDirtyLocalChanges: boolean = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
+      const handleWakeup = () => {
+        if (this.hasDirtyLocalChanges) {
+          this.pushCurrentState().catch(console.warn);
+        } else {
+          this.fetchFromCloud(true);
+        }
+      };
       // Instant check on tab focus, visibility, reconnect, or native mobile resume (0 ms latency)
-      window.addEventListener('focus', () => this.fetchFromCloud(true));
-      window.addEventListener('online', () => this.fetchFromCloud(true));
-      window.addEventListener('pageshow', () => this.fetchFromCloud(true));
-      document.addEventListener('resume', () => this.fetchFromCloud(true));
+      window.addEventListener('focus', handleWakeup);
+      window.addEventListener('online', handleWakeup);
+      window.addEventListener('pageshow', handleWakeup);
+      document.addEventListener('resume', handleWakeup);
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-          this.fetchFromCloud(true);
+          handleWakeup();
         }
       });
     }
+  }
+
+  private enqueuePush<T>(task: () => Promise<T>): Promise<T> {
+    this.localMutationSeq++;
+    const next = this.pushQueue.then(task, task);
+    this.pushQueue = next.catch(() => {});
+    return next;
   }
 
   public isAvailable(): boolean {
@@ -102,7 +122,11 @@ class VercelCloudSyncService {
       // Fast 3.5s D1 delta-polling (`?since=...` returns ~40 bytes when unchanged, instant sync when changed)
       this.pollingInterval = setInterval(() => {
         if (typeof document === 'undefined' || !document.hidden) {
-          this.fetchFromCloud(false);
+          if (this.hasDirtyLocalChanges && !this.isPushing) {
+            this.pushCurrentState().catch(console.warn);
+          } else {
+            this.fetchFromCloud(false);
+          }
         }
       }, 3500);
     } else {
@@ -129,11 +153,14 @@ class VercelCloudSyncService {
         const { taskService } = await import('./taskService');
         const { audioStorageService } = await import('./audioStorageService');
         const { dailySystemService } = await import('./dailySystemService');
+        const { athkarStorageService } = await import('./athkarStorageService');
         if (Array.isArray(data.tombstones.taskIds)) taskService.markMultipleTasksDeleted(data.tombstones.taskIds);
         if (Array.isArray(data.tombstones.employeeIds)) taskService.markMultipleEmployeesDeleted(data.tombstones.employeeIds);
         if (Array.isArray(data.tombstones.scheduledIds)) audioStorageService.markMultipleScheduledDeleted(data.tombstones.scheduledIds);
         if (Array.isArray(data.tombstones.mediaIds)) audioStorageService.markMultipleMediaDeleted(data.tombstones.mediaIds);
         if (Array.isArray(data.tombstones.habitIds)) dailySystemService.markMultipleHabitsDeleted(data.tombstones.habitIds);
+        if (Array.isArray(data.tombstones.athkarVideoIds)) athkarStorageService.markAthkarVideosDeleted(data.tombstones.athkarVideoIds);
+        if (Array.isArray(data.tombstones.customAthkarIds)) athkarStorageService.markCustomAthkarDeleted(data.tombstones.customAthkarIds);
       } catch (tombErr) {
         console.warn('Failed to apply cloud tombstones:', tombErr);
       }
@@ -191,8 +218,9 @@ class VercelCloudSyncService {
    * Fetch current cloud state from Cloudflare D1 with zero-CORS-preflight clean GET
    */
   public async fetchFromCloud(forceFull = false): Promise<CloudSyncPayload | null> {
-    if (this.isFetching) return this.lastPayload;
+    if (this.isFetching || this.isPushing) return this.lastPayload;
     this.isFetching = true;
+    const seqBeforeFetch = this.localMutationSeq;
 
     try {
       const sinceParam = !forceFull && this.lastKnownUpdate ? `&since=${encodeURIComponent(this.lastKnownUpdate)}` : '';
@@ -202,6 +230,11 @@ class VercelCloudSyncService {
 
       this.isFetching = false;
       if (!res.ok) return null;
+
+      // Discard stale GET response if a local mutation/delete started while this fetch was in-flight
+      if (this.localMutationSeq !== seqBeforeFetch) {
+        return this.lastPayload;
+      }
 
       const raw: any = await res.json();
       if (raw && raw.unchanged) {
@@ -219,9 +252,13 @@ class VercelCloudSyncService {
   }
 
   /**
-   * Push current state to Vercel Cloud
+   * Push current state to Cloudflare D1 (strictly serialized via pushQueue so concurrent edits/deletes never race)
    */
-  public async pushToCloud(payload: Omit<CloudSyncPayload, 'updatedAt'>): Promise<boolean> {
+  public pushToCloud(payload: Omit<CloudSyncPayload, 'updatedAt'>): Promise<boolean> {
+    return this.enqueuePush(() => this._executePushToCloud(payload));
+  }
+
+  private async _executePushToCloud(payload: Omit<CloudSyncPayload, 'updatedAt'>): Promise<boolean> {
     // Guard against fresh install blowing away cloud data before first pull
     if (!this.hasFetchedOnce && typeof window !== 'undefined') {
       try {
@@ -259,8 +296,12 @@ class VercelCloudSyncService {
       });
 
       this.isPushing = false;
-      if (!res.ok) return false;
+      if (!res.ok) {
+        this.hasDirtyLocalChanges = true;
+        return false;
+      }
 
+      this.hasDirtyLocalChanges = false;
       const result = await res.json();
       if (result && result.data) {
         // Apply merged cloud response immediately so any tasks created on another device
@@ -280,6 +321,7 @@ class VercelCloudSyncService {
     } catch (err) {
       console.warn('Vercel Cloud Push warning:', err);
       this.isPushing = false;
+      this.hasDirtyLocalChanges = true;
       return false;
     }
   }
@@ -288,130 +330,142 @@ class VercelCloudSyncService {
    * Fast, lightweight (~12 KB) delta push exclusively for Daily System changes (prayers, water, habits).
    * Avoids uploading 370+ KB of media thumbnails on every tap and completes in ~150ms.
    */
-  public async pushDailySystemDelta(
+  public pushDailySystemDelta(
     dailySystemSnapshot?: any,
     deletedHabitIds?: string[]
   ): Promise<boolean> {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined') return Promise.resolve(false);
+    return this.enqueuePush(async () => {
+      if (!this.hasFetchedOnce) {
+        try {
+          await this.fetchFromCloud(true);
+        } catch {}
+      }
 
-    if (!this.hasFetchedOnce) {
       try {
-        await this.fetchFromCloud(true);
-      } catch {}
-    }
+        const { dailySystemService } = await import('./dailySystemService');
+        // Re-export AFTER any initial fetch merge so local newer timestamps + cloud days are unified
+        const freshDaily = dailySystemService.exportForCloud() || dailySystemSnapshot;
+        const freshDeletedHabits = Array.from(
+          new Set([...(deletedHabitIds || []), ...dailySystemService.getDeletedHabitIds()])
+        );
 
-    try {
-      const { dailySystemService } = await import('./dailySystemService');
-      // Re-export AFTER any initial fetch merge so local newer timestamps + cloud days are unified
-      const freshDaily = dailySystemService.exportForCloud() || dailySystemSnapshot;
-      const freshDeletedHabits = Array.from(
-        new Set([...(deletedHabitIds || []), ...dailySystemService.getDeletedHabitIds()])
-      );
+        this.isPushing = true;
+        const res = await fetch(getApiUrl('/api/sync?compact=1'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+          body: JSON.stringify({
+            dailySystem: freshDaily,
+            deletedHabitIds: freshDeletedHabits,
+            sourceDevice:
+              typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
+          }),
+        });
+        this.isPushing = false;
 
-      this.isPushing = true;
-      const res = await fetch(getApiUrl('/api/sync?compact=1'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-        },
-        body: JSON.stringify({
-          dailySystem: freshDaily,
-          deletedHabitIds: freshDeletedHabits,
-          sourceDevice:
-            typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
-        }),
-      });
-      this.isPushing = false;
-
-      if (!res.ok) return false;
-      const result = await res.json();
-
-      const returnedDaily = result?.dailySystem || result?.data?.dailySystem;
-      if (returnedDaily) {
-        dailySystemService.mergeFromCloud(returnedDaily);
-        if (this.lastPayload) {
-          this.lastPayload = {
-            ...this.lastPayload,
-            dailySystem: dailySystemService.exportForCloud(),
-            updatedAt: result.updatedAt || this.lastPayload.updatedAt,
-          };
+        if (!res.ok) {
+          this.hasDirtyLocalChanges = true;
+          return false;
         }
-      }
-      if (result?.updatedAt) {
-        this.lastKnownUpdate = result.updatedAt;
-      }
+        this.hasDirtyLocalChanges = false;
+        const result = await res.json();
 
-      try {
-        const { appPersistenceService } = await import('./appPersistenceService');
-        appPersistenceService.triggerSave('daily_delta_pushed');
-      } catch {}
+        const returnedDaily = result?.dailySystem || result?.data?.dailySystem;
+        if (returnedDaily) {
+          dailySystemService.mergeFromCloud(returnedDaily);
+          if (this.lastPayload) {
+            this.lastPayload = {
+              ...this.lastPayload,
+              dailySystem: dailySystemService.exportForCloud(),
+              updatedAt: result.updatedAt || this.lastPayload.updatedAt,
+            };
+          }
+        }
+        if (result?.updatedAt) {
+          this.lastKnownUpdate = result.updatedAt;
+        }
 
-      return true;
-    } catch (err) {
-      this.isPushing = false;
-      console.warn('pushDailySystemDelta warning:', err);
-      return false;
-    }
+        try {
+          const { appPersistenceService } = await import('./appPersistenceService');
+          appPersistenceService.triggerSave('daily_delta_pushed');
+        } catch {}
+
+        return true;
+      } catch (err) {
+        this.isPushing = false;
+        this.hasDirtyLocalChanges = true;
+        console.warn('pushDailySystemDelta warning:', err);
+        return false;
+      }
+    });
   }
 
   /**
    * Fast, lightweight (~1 KB) delta push exclusively for PrayerSettings changes
    * (e.g. custom Duha / Qiyam times, city, or reciter) so cloud never reverts them.
    */
-  public async pushPrayerSettingsDelta(prayerSettings: PrayerSettings): Promise<boolean> {
-    if (typeof window === 'undefined') return false;
+  public pushPrayerSettingsDelta(prayerSettings: PrayerSettings): Promise<boolean> {
+    if (typeof window === 'undefined') return Promise.resolve(false);
+    return this.enqueuePush(async () => {
+      if (!this.hasFetchedOnce) {
+        try {
+          await this.fetchFromCloud(true);
+        } catch {}
+      }
 
-    if (!this.hasFetchedOnce) {
       try {
-        await this.fetchFromCloud(true);
-      } catch {}
-    }
-
-    try {
-      const stamped: PrayerSettings = {
-        ...prayerSettings,
-        updatedAt: prayerSettings.updatedAt || new Date().toISOString(),
-      };
-
-      this.isPushing = true;
-      const res = await fetch(getApiUrl('/api/sync?compact=1'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-        },
-        body: JSON.stringify({
-          prayerSettings: stamped,
-          sourceDevice:
-            typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
-        }),
-      });
-      this.isPushing = false;
-
-      if (!res.ok) return false;
-      const result = await res.json();
-
-      if (this.lastPayload) {
-        this.lastPayload = {
-          ...this.lastPayload,
-          prayerSettings: result?.prayerSettings || result?.data?.prayerSettings || stamped,
-          updatedAt: result?.updatedAt || this.lastPayload.updatedAt,
+        const stamped: PrayerSettings = {
+          ...prayerSettings,
+          updatedAt: prayerSettings.updatedAt || new Date().toISOString(),
         };
-      }
-      if (result?.updatedAt) {
-        this.lastKnownUpdate = result.updatedAt;
-      }
 
-      try {
-        const { appPersistenceService } = await import('./appPersistenceService');
-        appPersistenceService.triggerSave('prayer_settings_pushed');
-      } catch {}
+        this.isPushing = true;
+        const res = await fetch(getApiUrl('/api/sync?compact=1'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+          body: JSON.stringify({
+            prayerSettings: stamped,
+            sourceDevice:
+              typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
+          }),
+        });
+        this.isPushing = false;
 
-      return true;
-    } catch (err) {
-      this.isPushing = false;
-      console.warn('pushPrayerSettingsDelta warning:', err);
-      return false;
-    }
+        if (!res.ok) {
+          this.hasDirtyLocalChanges = true;
+          return false;
+        }
+        this.hasDirtyLocalChanges = false;
+        const result = await res.json();
+
+        if (this.lastPayload) {
+          this.lastPayload = {
+            ...this.lastPayload,
+            prayerSettings: result?.prayerSettings || result?.data?.prayerSettings || stamped,
+            updatedAt: result?.updatedAt || this.lastPayload.updatedAt,
+          };
+        }
+        if (result?.updatedAt) {
+          this.lastKnownUpdate = result.updatedAt;
+        }
+
+        try {
+          const { appPersistenceService } = await import('./appPersistenceService');
+          appPersistenceService.triggerSave('prayer_settings_pushed');
+        } catch {}
+
+        return true;
+      } catch (err) {
+        this.isPushing = false;
+        this.hasDirtyLocalChanges = true;
+        console.warn('pushPrayerSettingsDelta warning:', err);
+        return false;
+      }
+    });
   }
 
   /**
@@ -444,6 +498,13 @@ class VercelCloudSyncService {
       const whatsappSettings = partial?.whatsappSettings || whatsappService.getSettings();
       const masroufi = partial?.masroufi || masroufiService.exportForCloud();
       const currentPrayerSettings = partial?.prayerSettings || prayerService.getSettings();
+      let currentAudioSettings = partial?.audioSettings;
+      if (!currentAudioSettings) {
+        try {
+          const aRaw = localStorage.getItem('smart_reminder_audio_settings_v1');
+          if (aRaw) currentAudioSettings = JSON.parse(aRaw);
+        } catch {}
+      }
 
       const deletedTaskIds = Array.from(
         new Set([...(partial?.deletedTaskIds || []), ...taskService.getDeletedTaskIds()])
@@ -460,6 +521,12 @@ class VercelCloudSyncService {
       const deletedHabitIds = Array.from(
         new Set([...(partial?.deletedHabitIds || []), ...dailySystemService.getDeletedHabitIds()])
       );
+      const deletedAthkarVideoIds = Array.from(
+        new Set([...(partial?.deletedAthkarVideoIds || []), ...athkarStorageService.getDeletedAthkarVideoIds()])
+      );
+      const deletedCustomAthkarIds = Array.from(
+        new Set([...(partial?.deletedCustomAthkarIds || []), ...athkarStorageService.getDeletedCustomAthkarIds()])
+      );
 
       return await this.pushToCloud({
         tasks,
@@ -471,12 +538,14 @@ class VercelCloudSyncService {
         masroufi,
         whatsappSettings,
         prayerSettings: currentPrayerSettings,
-        audioSettings: partial?.audioSettings,
+        audioSettings: currentAudioSettings,
         deletedTaskIds,
         deletedEmployeeIds,
         deletedScheduledIds,
         deletedMediaIds,
         deletedHabitIds,
+        deletedAthkarVideoIds,
+        deletedCustomAthkarIds,
         forceWipe: partial?.forceWipe,
       });
     } catch (err) {
@@ -649,11 +718,38 @@ class VercelCloudSyncService {
       const { athkarStorageService } = await import('./athkarStorageService');
       const { prayerService } = await import('./prayerService');
 
+      // Also upload any Athkar videos that don't have a cloudUrl yet (e.g. added offline on mobile)
+      const athkarVideos = athkarStorageService.getAthkarVideos();
+      for (const vid of athkarVideos) {
+        if (!vid.cloudUrl && vid.mediaId && !athkarStorageService.getDeletedAthkarVideoIds().includes(vid.id)) {
+          try {
+            const blob = await audioStorageService.getMediaBlob(vid.mediaId);
+            if (blob) {
+              const url = await this.uploadMediaFile(blob, vid.name || vid.id, undefined, 'media');
+              if (url && !athkarStorageService.getDeletedAthkarVideoIds().includes(vid.id)) {
+                athkarStorageService.updateAthkarVideo(vid.id, { cloudUrl: url });
+                uploadedCount++;
+              }
+            }
+          } catch (err) {
+            console.warn(`Failed to upload athkar video ${vid.name}:`, err);
+          }
+        }
+      }
+
+      let currentAudioSettings: AudioSettings | undefined;
+      try {
+        const aRaw = localStorage.getItem('smart_reminder_audio_settings_v1');
+        if (aRaw) currentAudioSettings = JSON.parse(aRaw);
+      } catch {}
+
       const deletedTaskIds = taskService.getDeletedTaskIds();
       const deletedEmployeeIds = taskService.getDeletedEmployeeIds();
       const deletedScheduledIds = audioStorageService.getDeletedScheduledIds();
       const deletedMediaIds = audioStorageService.getDeletedMediaIds();
       const deletedHabitIds = dailySystemService.getDeletedHabitIds();
+      const deletedAthkarVideoIds = athkarStorageService.getDeletedAthkarVideoIds();
+      const deletedCustomAthkarIds = athkarStorageService.getDeletedCustomAthkarIds();
 
       const pushed = await this.pushToCloud({
         tasks: tasks.filter((t) => !taskService.isTaskDeleted(t.id)),
@@ -662,6 +758,7 @@ class VercelCloudSyncService {
         mediaLibrary: mediaLibrary.filter((m) => !audioStorageService.isMediaDeleted(m.id)),
         whatsappSettings: whatsappService.getSettings(),
         prayerSettings: prayerService.getSettings(),
+        audioSettings: currentAudioSettings,
         dailySystem: dailySystemService.exportForCloud(),
         athkar: athkarStorageService.exportState(),
         masroufi: masroufiService.exportForCloud(),
@@ -670,6 +767,8 @@ class VercelCloudSyncService {
         deletedScheduledIds,
         deletedMediaIds,
         deletedHabitIds,
+        deletedAthkarVideoIds,
+        deletedCustomAthkarIds,
       });
 
       this.isPushing = false;

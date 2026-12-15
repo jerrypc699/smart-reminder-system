@@ -147,7 +147,7 @@ function getSeedState() {
   const now = new Date().toISOString();
   const today = now.split('T')[0];
   return {
-    tombstones: { taskIds: [], employeeIds: [], scheduledIds: [], habitIds: [], mediaIds: [] },
+    tombstones: { taskIds: [], employeeIds: [], scheduledIds: [], habitIds: [], mediaIds: [], athkarVideoIds: [], customAthkarIds: [] },
     tasks: [
       {
         id: 'task-1',
@@ -410,7 +410,7 @@ function mergeDailyMonthsMap(existingMonths = {}, incomingMonths = {}) {
 
 function canonicalComparable(obj) {
   if (!obj) return '';
-  const { updatedAt, sourceDevice, deletedTaskIds, deletedEmployeeIds, deletedScheduledIds, deletedHabitIds, deletedMediaIds, forceWipe, ...rest } = obj;
+  const { updatedAt, sourceDevice, deletedTaskIds, deletedEmployeeIds, deletedScheduledIds, deletedHabitIds, deletedMediaIds, deletedAthkarVideoIds, deletedCustomAthkarIds, forceWipe, ...rest } = obj;
   return JSON.stringify(rest);
 }
 
@@ -435,11 +435,15 @@ async function handleSync(request, env) {
       scheduledIds: [],
       habitIds: [],
       mediaIds: [],
+      athkarVideoIds: [],
+      customAthkarIds: [],
     };
     const hasTombstones =
       (tombstones.taskIds?.length || 0) > 0 ||
       (tombstones.employeeIds?.length || 0) > 0 ||
-      (tombstones.mediaIds?.length || 0) > 0;
+      (tombstones.mediaIds?.length || 0) > 0 ||
+      (tombstones.athkarVideoIds?.length || 0) > 0 ||
+      (tombstones.customAthkarIds?.length || 0) > 0;
 
     if ((!data && !hasTombstones) || forceSeed) {
       data = getSeedState();
@@ -450,6 +454,14 @@ async function handleSync(request, env) {
       const schedTomb = new Set(tombstones.scheduledIds || []);
       const habitTomb = new Set(tombstones.habitIds || []);
       const mediaTomb = new Set(tombstones.mediaIds || []);
+      const athkarVideoTomb = new Set([
+        ...(tombstones.athkarVideoIds || []),
+        ...(Array.isArray(data.athkar?.deletedAthkarVideoIds) ? data.athkar.deletedAthkarVideoIds : []),
+      ]);
+      const customAthkarTomb = new Set([
+        ...(tombstones.customAthkarIds || []),
+        ...(Array.isArray(data.athkar?.deletedCustomAthkarIds) ? data.athkar.deletedCustomAthkarIds : []),
+      ]);
 
       if (Array.isArray(data.tasks)) data.tasks = data.tasks.filter((t) => t && t.id && !taskTomb.has(t.id));
       if (Array.isArray(data.employees)) data.employees = data.employees.filter((e) => e && e.id && !empTomb.has(e.id));
@@ -466,10 +478,23 @@ async function handleSync(request, env) {
           data.dailySystem.settings.customAdhkar = data.dailySystem.settings.customAdhkar.filter((a) => a && a.id && !habitTomb.has(a.id));
         }
       }
-      if (data.athkar && Array.isArray(data.athkar.athkarVideos) && Array.isArray(data.athkar.deletedAthkarVideoIds)) {
-        const athkarVideoTomb = new Set(data.athkar.deletedAthkarVideoIds);
-        data.athkar.athkarVideos = data.athkar.athkarVideos.filter((v) => v && v.id && !athkarVideoTomb.has(v.id));
+      if (data.athkar) {
+        if (Array.isArray(data.athkar.athkarVideos)) {
+          data.athkar.athkarVideos = data.athkar.athkarVideos.filter(
+            (v) => v && v.id && !athkarVideoTomb.has(v.id) && (!v.mediaId || !mediaTomb.has(v.mediaId))
+          );
+        }
+        data.athkar.deletedAthkarVideoIds = Array.from(athkarVideoTomb);
+        if (Array.isArray(data.athkar.customAthkar)) {
+          data.athkar.customAthkar = data.athkar.customAthkar.filter((a) => a && a.id && !customAthkarTomb.has(a.id));
+        }
+        data.athkar.deletedCustomAthkarIds = Array.from(customAthkarTomb);
       }
+      data.tombstones = {
+        ...tombstones,
+        athkarVideoIds: Array.from(athkarVideoTomb),
+        customAthkarIds: Array.from(customAthkarTomb),
+      };
     }
     return jsonResponse(data);
   }
@@ -483,6 +508,8 @@ async function handleSync(request, env) {
       scheduledIds: [],
       habitIds: [],
       mediaIds: [],
+      athkarVideoIds: [],
+      customAthkarIds: [],
     };
 
     const allDeletedTasks = Array.from(new Set([...(existingTombstones.taskIds || []), ...(Array.isArray(body.deletedTaskIds) ? body.deletedTaskIds : [])]));
@@ -490,6 +517,18 @@ async function handleSync(request, env) {
     const allDeletedScheduled = Array.from(new Set([...(existingTombstones.scheduledIds || []), ...(Array.isArray(body.deletedScheduledIds) ? body.deletedScheduledIds : [])]));
     const allDeletedHabits = Array.from(new Set([...(existingTombstones.habitIds || []), ...(Array.isArray(body.deletedHabitIds) ? body.deletedHabitIds : [])]));
     const allDeletedMedia = Array.from(new Set([...(existingTombstones.mediaIds || []), ...(Array.isArray(body.deletedMediaIds) ? body.deletedMediaIds : [])]));
+    const allDeletedAthkarVideos = Array.from(new Set([
+      ...(existingTombstones.athkarVideoIds || []),
+      ...(Array.isArray(existingData.athkar?.deletedAthkarVideoIds) ? existingData.athkar.deletedAthkarVideoIds : []),
+      ...(Array.isArray(body.deletedAthkarVideoIds) ? body.deletedAthkarVideoIds : []),
+      ...(Array.isArray(body.athkar?.deletedAthkarVideoIds) ? body.athkar.deletedAthkarVideoIds : []),
+    ]));
+    const allDeletedCustomAthkar = Array.from(new Set([
+      ...(existingTombstones.customAthkarIds || []),
+      ...(Array.isArray(existingData.athkar?.deletedCustomAthkarIds) ? existingData.athkar.deletedCustomAthkarIds : []),
+      ...(Array.isArray(body.deletedCustomAthkarIds) ? body.deletedCustomAthkarIds : []),
+      ...(Array.isArray(body.athkar?.deletedCustomAthkarIds) ? body.athkar.deletedCustomAthkarIds : []),
+    ]));
 
     const updatedTombstones = {
       taskIds: allDeletedTasks,
@@ -497,6 +536,8 @@ async function handleSync(request, env) {
       scheduledIds: allDeletedScheduled,
       habitIds: allDeletedHabits,
       mediaIds: allDeletedMedia,
+      athkarVideoIds: allDeletedAthkarVideos,
+      customAthkarIds: allDeletedCustomAthkar,
     };
 
     const mergedTasks = body.forceWipe
@@ -577,24 +618,49 @@ async function handleSync(request, env) {
         const incA = body.athkar || null;
         if (!prevA && !incA) return null;
         if (body.forceWipe) return null;
-        const delAthkarVideos = Array.from(
-          new Set([
-            ...(Array.isArray(prevA?.deletedAthkarVideoIds) ? prevA.deletedAthkarVideoIds : []),
-            ...(Array.isArray(incA?.deletedAthkarVideoIds) ? incA.deletedAthkarVideoIds : []),
-          ])
-        );
+        const mediaTombSet = new Set(allDeletedMedia);
+        const delAthkarVideos = allDeletedAthkarVideos;
+        const delCustomAthkar = allDeletedCustomAthkar;
         const mergedHiddenIds = Array.from(
           new Set([
             ...(Array.isArray(prevA?.hiddenAthkarIds) ? prevA.hiddenAthkarIds : []),
             ...(Array.isArray(incA?.hiddenAthkarIds) ? incA.hiddenAthkarIds : []),
           ])
         );
+        const mergedVideos = mergeItemsById(prevA?.athkarVideos || [], incA?.athkarVideos || [], delAthkarVideos)
+          .filter((v) => v && v.id && (!v.mediaId || !mediaTombSet.has(v.mediaId)));
+        const mergedCustomAthkar = mergeItemsById(prevA?.customAthkar || [], incA?.customAthkar || [], delCustomAthkar);
+        const prevFavTs = Date.parse(prevA?.favoritesUpdatedAt || '') || 0;
+        const incFavTs = Date.parse(incA?.favoritesUpdatedAt || '') || 0;
+        const mergedFavorites =
+          incFavTs > prevFavTs && Array.isArray(incA?.favorites)
+            ? incA.favorites
+            : prevFavTs > incFavTs && Array.isArray(prevA?.favorites)
+              ? prevA.favorites
+              : Array.from(new Set([...(Array.isArray(prevA?.favorites) ? prevA.favorites : []), ...(Array.isArray(incA?.favorites) ? incA.favorites : [])]));
+        const mergedTotalTasbeeh = Math.max(Number(prevA?.totalTasbeeh) || 0, Number(incA?.totalTasbeeh) || 0);
+        const prevDaily = prevA?.dailyTasbeeh;
+        const incDaily = incA?.dailyTasbeeh;
+        let mergedDaily = incDaily || prevDaily || { count: 0, date: new Date().toISOString().split('T')[0] };
+        if (prevDaily && incDaily && prevDaily.date === incDaily.date) {
+          mergedDaily = { date: prevDaily.date, count: Math.max(Number(prevDaily.count) || 0, Number(incDaily.count) || 0) };
+        } else if (prevDaily && incDaily && (prevDaily.date || '') > (incDaily.date || '')) {
+          mergedDaily = prevDaily;
+        }
         return {
           ...(prevA || {}),
           ...(incA || {}),
-          athkarVideos: mergeItemsById(prevA?.athkarVideos || [], incA?.athkarVideos || [], delAthkarVideos),
+          customAthkar: mergedCustomAthkar,
+          deletedCustomAthkarIds: delCustomAthkar,
+          favorites: mergedFavorites,
+          favoritesUpdatedAt: incFavTs >= prevFavTs ? (incA?.favoritesUpdatedAt || prevA?.favoritesUpdatedAt) : prevA?.favoritesUpdatedAt,
+          totalTasbeeh: mergedTotalTasbeeh,
+          dailyTasbeeh: mergedDaily,
+          athkarVideos: mergedVideos,
           deletedAthkarVideoIds: delAthkarVideos,
           hiddenAthkarIds: mergedHiddenIds,
+          athkarOverrides: { ...(prevA?.athkarOverrides || {}), ...(incA?.athkarOverrides || {}) },
+          categoryTitles: { ...(prevA?.categoryTitles || {}), ...(incA?.categoryTitles || {}) },
         };
       })(),
       masroufi: (() => {
@@ -617,7 +683,15 @@ async function handleSync(request, env) {
           deletedTransactionIds: delTx,
         };
       })(),
-      whatsappSettings: body.whatsappSettings ?? existingData.whatsappSettings ?? null,
+      whatsappSettings: (() => {
+        const exW = existingData.whatsappSettings || null;
+        const inW = body.whatsappSettings || null;
+        if (!exW) return inW;
+        if (!inW) return exW;
+        const exTs = Date.parse(exW.updatedAt || '') || 0;
+        const inTs = Date.parse(inW.updatedAt || '') || 0;
+        return exTs > inTs ? exW : inW;
+      })(),
       prayerSettings: (() => {
         const exP = existingData.prayerSettings || null;
         const inP = body.prayerSettings || null;
@@ -627,7 +701,15 @@ async function handleSync(request, env) {
         const inTs = Date.parse(inP.updatedAt || '') || 0;
         return exTs > inTs ? { ...inP, ...exP } : { ...exP, ...inP };
       })(),
-      audioSettings: body.audioSettings ?? existingData.audioSettings ?? null,
+      audioSettings: (() => {
+        const exA = existingData.audioSettings || null;
+        const inA = body.audioSettings || null;
+        if (!exA) return inA;
+        if (!inA) return exA;
+        const exTs = Date.parse(exA.updatedAt || '') || 0;
+        const inTs = Date.parse(inA.updatedAt || '') || 0;
+        return exTs > inTs ? exA : inA;
+      })(),
       updatedAt: new Date().toISOString(),
     };
     delete payload.deletedTaskIds;
@@ -635,6 +717,8 @@ async function handleSync(request, env) {
     delete payload.deletedScheduledIds;
     delete payload.deletedHabitIds;
     delete payload.deletedMediaIds;
+    delete payload.deletedAthkarVideoIds;
+    delete payload.deletedCustomAthkarIds;
     delete payload.forceWipe;
 
     const isCompact = new URL(request.url).searchParams.get('compact') === '1';

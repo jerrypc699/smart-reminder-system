@@ -228,6 +228,12 @@ export function App() {
         if (Array.isArray(cloudData.tombstones.habitIds)) {
           dailySystemService.markMultipleHabitsDeleted(cloudData.tombstones.habitIds);
         }
+        if (Array.isArray(cloudData.tombstones.athkarVideoIds)) {
+          athkarStorageService.markAthkarVideosDeleted(cloudData.tombstones.athkarVideoIds);
+        }
+        if (Array.isArray(cloudData.tombstones.customAthkarIds)) {
+          athkarStorageService.markCustomAthkarDeleted(cloudData.tombstones.customAthkarIds);
+        }
       }
 
       if (cloudData.tasks && Array.isArray(cloudData.tasks) && cloudData.tasks.length > 0) {
@@ -256,9 +262,15 @@ export function App() {
         masroufiService.mergeFromCloud(cloudData.masroufi);
       }
       if (cloudData.whatsappSettings) {
-        whatsappService.saveSettings(cloudData.whatsappSettings, true);
-        setWhatsappSettings(cloudData.whatsappSettings);
-        whatsappService.syncNativeWhatsAppAlarms(taskService.getTasks()).catch(console.warn);
+        const localWa: any = whatsappService.getSettings();
+        const remoteWa: any = cloudData.whatsappSettings;
+        const localWaTs = Date.parse(localWa?.updatedAt || '') || 0;
+        const remoteWaTs = Date.parse(remoteWa?.updatedAt || '') || 0;
+        if (remoteWaTs >= localWaTs) {
+          whatsappService.saveSettings(cloudData.whatsappSettings, true);
+          setWhatsappSettings(cloudData.whatsappSettings);
+          whatsappService.syncNativeWhatsAppAlarms(taskService.getTasks()).catch(console.warn);
+        }
       }
       if (cloudData.prayerSettings) {
         const currentLocal = prayerService.getSettings();
@@ -277,10 +289,19 @@ export function App() {
         }
       }
       if (cloudData.audioSettings) {
-        setAudioSettings(cloudData.audioSettings);
+        let localAudio: any = null;
         try {
-          localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(cloudData.audioSettings));
+          const aRaw = localStorage.getItem(AUDIO_SETTINGS_KEY);
+          if (aRaw) localAudio = JSON.parse(aRaw);
         } catch {}
+        const localAudioTs = Date.parse(localAudio?.updatedAt || '') || 0;
+        const remoteAudioTs = Date.parse((cloudData.audioSettings as any)?.updatedAt || '') || 0;
+        if (remoteAudioTs >= localAudioTs) {
+          setAudioSettingsState(cloudData.audioSettings);
+          try {
+            localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(cloudData.audioSettings));
+          } catch {}
+        }
       }
 
       // Persist to Native Device Filesystem & Master Vault
@@ -451,7 +472,7 @@ export function App() {
   );
 
   // Audio Settings
-  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => {
+  const [audioSettings, setAudioSettingsState] = useState<AudioSettings>(() => {
     try {
       const saved = localStorage.getItem(AUDIO_SETTINGS_KEY);
       if (saved) return JSON.parse(saved);
@@ -469,6 +490,25 @@ export function App() {
       soundMuted: false,
     };
   });
+
+  const handleUpdateAudioSettings = useCallback(
+    (updater: React.SetStateAction<AudioSettings>) => {
+      setAudioSettingsState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        const stamped: AudioSettings = {
+          ...next,
+          updatedAt: new Date().toISOString(),
+        } as AudioSettings;
+        try {
+          localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(stamped));
+        } catch {}
+        vercelCloudSync.pushCurrentState({ audioSettings: stamped }).catch(console.warn);
+        appPersistenceService.triggerSave('audio_settings');
+        return stamped;
+      });
+    },
+    []
+  );
 
   // Tasks
   const [tasks, setTasks] = useState<Task[]>(() => taskService.getTasks());
@@ -1745,7 +1785,7 @@ export function App() {
         hijriDate={hijriDate}
         prayerSettings={prayerSettings}
         audioSettings={audioSettings}
-        setAudioSettings={setAudioSettings}
+        setAudioSettings={handleUpdateAudioSettings}
         isSpeaking={isSpeaking}
         onTestAudio={handleTestAudio}
         hasNotificationPermission={hasNotificationPermission}
@@ -1853,7 +1893,7 @@ export function App() {
             prayerSettings={prayerSettings}
             setPrayerSettings={handleUpdatePrayerSettings}
             audioSettings={audioSettings}
-            setAudioSettings={setAudioSettings}
+            setAudioSettings={handleUpdateAudioSettings}
             onTestAudio={handleTestAudio}
             hasNotificationPermission={hasNotificationPermission}
             onRequestNotification={handleRequestNotification}

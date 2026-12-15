@@ -154,10 +154,7 @@ export const AthkarView: React.FC = () => {
   useEffect(() => {
     loadData();
     const unsub = vercelCloudSync.subscribe(() => {
-      setAthkarVideos(athkarStorageService.getAthkarVideos());
-      setAllAthkar(athkarStorageService.getAllAthkar());
-      setFavoriteIds(athkarStorageService.getFavorites());
-      setCategoryTitles(athkarStorageService.getCategoryTitles());
+      loadData();
     });
     return () => unsub();
   }, []);
@@ -556,7 +553,7 @@ export const AthkarView: React.FC = () => {
       vercelCloudSync
         .uploadMediaFile(file, meta.name, undefined, 'media')
         .then((cloudUrl) => {
-          if (cloudUrl) {
+          if (cloudUrl && !athkarStorageService.getDeletedAthkarVideoIds().includes(added.id)) {
             athkarStorageService.updateAthkarVideo(added.id, { cloudUrl });
             setAthkarVideos(athkarStorageService.getAthkarVideos());
           }

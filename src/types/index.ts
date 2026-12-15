@@ -52,6 +52,7 @@ export interface WhatsAppGlobalSettings {
   webhookUrl?: string;
   webhookSecret?: string;
   savedContacts: WhatsAppSavedContact[];
+  updatedAt?: string;
 }
 
 export interface WhatsAppRecipient {

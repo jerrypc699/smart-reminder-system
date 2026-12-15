@@ -273,13 +273,16 @@ class WhatsAppService {
     }
   }
 
+  private syncTimer: any = null;
+
   public saveSettings(updates: Partial<WhatsAppGlobalSettings>, skipNotify = false): WhatsAppGlobalSettings {
     const current = this.getSettings();
     const merged: WhatsAppGlobalSettings = {
       ...current,
       ...updates,
       savedContacts: updates.savedContacts !== undefined ? updates.savedContacts : current.savedContacts,
-    };
+      ...(!skipNotify ? { updatedAt: new Date().toISOString() } : {}),
+    } as WhatsAppGlobalSettings;
     const isUnchanged = JSON.stringify(current) === JSON.stringify(merged);
     if (typeof window !== 'undefined' && !isUnchanged) {
       try {
@@ -290,6 +293,15 @@ class WhatsAppService {
     }
     if (!skipNotify && !isUnchanged) {
       this.listeners.forEach((cb) => cb(merged));
+      clearTimeout(this.syncTimer);
+      this.syncTimer = setTimeout(async () => {
+        try {
+          const { vercelCloudSync } = await import('./vercelCloudSync');
+          vercelCloudSync.pushCurrentState({ whatsappSettings: merged }).catch(console.warn);
+          const { appPersistenceService } = await import('./appPersistenceService');
+          appPersistenceService.triggerSave('whatsapp_settings');
+        } catch {}
+      }, 600);
     }
     return merged;
   }

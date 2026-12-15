@@ -44,34 +44,38 @@ jobs:
                      CODE_SIGNING_REQUIRED=NO \
                      CODE_SIGN_IDENTITY=""
 
+      - name: Read App Version
+        id: ver
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       - name: Package Payload into IPA
         run: |
           mkdir -p Payload
           cp -r build/App.xcarchive/Products/Applications/App.app Payload/
-          zip -r DrAbdelaziz-Reminder-v1.0.63.ipa Payload
-          cp DrAbdelaziz-Reminder-v1.0.63.ipa DrAbdelaziz-Reminder.ipa
+          zip -r "DrAbdelaziz-Reminder-v${{ steps.ver.outputs.version }}.ipa" Payload
+          cp "DrAbdelaziz-Reminder-v${{ steps.ver.outputs.version }}.ipa" DrAbdelaziz-Reminder.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DrAbdelaziz-Reminder-v1.0.63.ipa
-          path: DrAbdelaziz-Reminder-v1.0.63.ipa
+          name: DrAbdelaziz-Reminder-v${{ steps.ver.outputs.version }}.ipa
+          path: DrAbdelaziz-Reminder-v${{ steps.ver.outputs.version }}.ipa
           retention-days: 30
 
-      - name: Attach IPA to GitHub Release v1.0.63
+      - name: Attach IPA to GitHub Release v${{ steps.ver.outputs.version }}
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/heads/main')
         with:
-          tag_name: v1.0.63
-          name: "Dr. Abdelaziz Smart Reminder App v1.0.63"
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: "Dr. Abdelaziz Smart Reminder App v${{ steps.ver.outputs.version }}"
           body: |
-            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v1.0.63
+            تطبيق نظام التذكير الذكي ومواقيت الصلاة للدكتور عبد العزيز — الإصدار v${{ steps.ver.outputs.version }}
             
             التحديثات الجديدة:
-            - إصلاح زر «تضمين مهام العمل» في نافذة تصدير تقارير PDF (الفترة الزمنية المحددة / يوم محدد) لمنع إعادة ضبطه تلقائياً عند الضغط
-            - إصلاح نهائي لمشكلة رجوع الفيديوهات المحذوفة في «مكتبة فيديوهات الأذكار والرقية والتلاوات» عبر سجل المحذوفات الدائم
+            - إصلاح نهائي لمشكلة رجوع الفيديوهات المحذوفة في «مكتبة فيديوهات الأذكار والرقية والتلاوات» مع طابور مزامنة تسلسلي وسجل محذوفات مركزي
+            - تفعيل المزامنة التلقائية الشاملة ثنائية الاتجاه (الويب ↔ التطبيق) للأذكار والمسبحة وإعدادات الصوت والواتساب والملفات المرفوعة أوفلاين
           files: |
-            DrAbdelaziz-Reminder-v1.0.63.ipa
+            DrAbdelaziz-Reminder-v${{ steps.ver.outputs.version }}.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -83,7 +87,7 @@ jobs:
           tag_name: latest
           name: "Dr. Abdelaziz Smart Reminder App (Latest)"
           files: |
-            DrAbdelaziz-Reminder-v1.0.63.ipa
+            DrAbdelaziz-Reminder-v${{ steps.ver.outputs.version }}.ipa
             DrAbdelaziz-Reminder.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

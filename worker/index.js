@@ -773,6 +773,7 @@ async function handleSync(request, env) {
         updatedAt: payload.updatedAt,
         dailySystem: payload.dailySystem,
         prayerSettings: payload.prayerSettings,
+        mySystems: payload.mySystems,
       });
     }
 

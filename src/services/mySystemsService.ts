@@ -42,6 +42,17 @@ export const DEFAULT_SYSTEMS: LinkedSystemItem[] = [
     createdAt: '2026-12-21T00:00:00.000Z',
     updatedAt: '2026-12-21T00:00:00.000Z',
   },
+  {
+    id: 'sys-inventory',
+    name: 'نظام الجرد',
+    url: 'https://inventory.walaahr.dpdns.org/',
+    description: 'نظام الجرد المتكامل للفروع وإدارة المخزون والأصناف.',
+    category: 'مخزون وجرد',
+    icon: 'grid',
+    isDefault: true,
+    createdAt: '2026-12-21T00:00:00.000Z',
+    updatedAt: '2026-12-21T00:00:00.000Z',
+  },
 ];
 
 function ensureDefaultSystems(items: LinkedSystemItem[]): LinkedSystemItem[] {

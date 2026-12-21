@@ -31,13 +31,34 @@ export const DEFAULT_SYSTEMS: LinkedSystemItem[] = [
     createdAt: '2026-12-21T00:00:00.000Z',
     updatedAt: '2026-12-21T00:00:00.000Z',
   },
+  {
+    id: 'sys-attendance',
+    name: 'الحضور والانصراف',
+    url: 'https://walaahr.dpdns.org/',
+    description: 'نظام متابعة وإدارة الحضور والانصراف للموظفين ومواعيد العمل.',
+    category: 'موارد بشرية',
+    icon: 'grid',
+    isDefault: true,
+    createdAt: '2026-12-21T00:00:00.000Z',
+    updatedAt: '2026-12-21T00:00:00.000Z',
+  },
 ];
 
-function ensureDefaultVault(items: LinkedSystemItem[]): LinkedSystemItem[] {
-  const hasVault = items.some(
-    (s) => s && (s.id === 'sys-digital-vault' || (s.url || '').includes('vault.walaahr.dpdns.org'))
-  );
-  return hasVault ? items : [...DEFAULT_SYSTEMS, ...items];
+function ensureDefaultSystems(items: LinkedSystemItem[]): LinkedSystemItem[] {
+  const result = [...items];
+  for (const def of DEFAULT_SYSTEMS) {
+    const defHost = def.url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    const exists = result.some(
+      (s) =>
+        s &&
+        (s.id === def.id ||
+          (s.url || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '') === defHost)
+    );
+    if (!exists) {
+      result.push(def);
+    }
+  }
+  return result;
 }
 
 class MySystemsService {
@@ -86,7 +107,7 @@ class MySystemsService {
       if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SYSTEMS;
       const deleted = new Set(this.getDeletedIds());
       const cleaned = parsed.filter((s: LinkedSystemItem) => s && s.id && (s.isDefault || !deleted.has(s.id)));
-      return ensureDefaultVault(cleaned);
+      return ensureDefaultSystems(cleaned);
     } catch {
       return DEFAULT_SYSTEMS;
     }
@@ -209,7 +230,7 @@ class MySystemsService {
       }
     }
 
-    const merged = ensureDefaultVault(Array.from(map.values()));
+    const merged = ensureDefaultSystems(Array.from(map.values()));
     const prevJson = JSON.stringify(localItems);
     const nextJson = JSON.stringify(merged);
     if (prevJson !== nextJson) {

@@ -80,7 +80,7 @@ export interface VideoAlarmPluginInterface {
     share?: boolean;
   }): Promise<{ success: boolean; savedToDownloads: boolean; fileName: string }>;
   boostVolumeForAlarm?(): Promise<void>;
-  speakText?(options: { text: string }): Promise<{ success: boolean }>;
+  speakText?(options: { text: string; dedupeKey?: string; playChimeFirst?: boolean }): Promise<{ success: boolean }>;
   stopSpeech?(): Promise<void>;
   pickContact(): Promise<{
     success: boolean;

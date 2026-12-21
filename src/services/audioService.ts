@@ -429,6 +429,8 @@ class AudioService {
     text: string,
     options: {
       volume?: number;
+      dedupeKey?: string;
+      playChimeFirst?: boolean;
       onStart?: () => void;
       onEnd?: () => void;
     } = {}
@@ -444,11 +446,51 @@ class AudioService {
       return;
     }
 
-    this.stopAll();
+    this.stopWebAudioOnly();
     this.initAudioContext();
     options.onStart?.();
     this.notifySpeaking(true);
 
+    // On Android native app, use TaskTtsSpeaker directly (USAGE_ALARM, Google TTS stream + Android TTS fallback,
+    // zero WebView CORS/autoplay blocks, and automatic deduplication with hardware alarms!)
+    import('@capacitor/core')
+      .then(async ({ Capacitor }) => {
+        if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+          try {
+            const { VideoAlarm } = await import('./videoAlarmPlugin');
+            if (VideoAlarm.speakText) {
+              const res = await VideoAlarm.speakText({
+                text: cleanText,
+                dedupeKey: options.dedupeKey,
+                playChimeFirst: options.playChimeFirst ?? false,
+              });
+              if (res?.success) {
+                setTimeout(() => {
+                  this.notifySpeaking(false);
+                  options.onEnd?.();
+                }, 4000);
+                return;
+              }
+            }
+          } catch (e) {
+            console.warn('Native Android TaskTtsSpeaker failed, falling back to web stream:', e);
+          }
+        }
+        this.playSpeechWebStream(cleanText, options);
+      })
+      .catch(() => {
+        this.playSpeechWebStream(cleanText, options);
+      });
+  }
+
+  private playSpeechWebStream(
+    cleanText: string,
+    options: {
+      volume?: number;
+      onStart?: () => void;
+      onEnd?: () => void;
+    } = {}
+  ): void {
     const chunks = this.splitArabicIntoChunks(cleanText, 140);
     if (chunks.length === 0) {
       this.notifySpeaking(false);
@@ -777,6 +819,7 @@ class AudioService {
     options: {
       volume?: number;
       playChimeFirst?: boolean;
+      dedupeKey?: string;
       onEnd?: () => void;
     } = {}
   ): void {
@@ -798,14 +841,39 @@ class AudioService {
       setTimeout(() => {
         this.playSpeech(fullAnnouncement, {
           volume: vol,
+          dedupeKey: options.dedupeKey,
+          playChimeFirst: false,
           onEnd: options.onEnd,
         });
       }, 700);
     } else {
       this.playSpeech(fullAnnouncement, {
         volume: vol,
+        dedupeKey: options.dedupeKey,
+        playChimeFirst: false,
         onEnd: options.onEnd,
       });
+    }
+  }
+
+  private stopWebAudioOnly(): void {
+    if (typeof window !== 'undefined' && window.speechSynthesis) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+    this.notifySpeaking(false);
+
+    if (this.currentAzanAudio) {
+      this.currentAzanAudio.pause();
+      this.currentAzanAudio.currentTime = 0;
+      this.currentAzanAudio = null;
+    }
+
+    if (this.currentCustomAudio) {
+      this.currentCustomAudio.pause();
+      this.currentCustomAudio.currentTime = 0;
+      this.currentCustomAudio = null;
     }
   }
 

@@ -17,7 +17,8 @@ import {
   MapPin,
   Sun,
   Moon,
-  Wallet
+  Wallet,
+  LayoutGrid
 } from 'lucide-react';
 import { PrayerSettings, AudioSettings } from '../types';
 import { APP_SHORT_LABEL } from '../constants/version';
@@ -105,6 +106,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       badge: scheduledAudiosCount > 0 ? scheduledAudiosCount : undefined,
     },
     { id: 'athkar', label: 'أذكاري والسبحة', icon: Sparkles },
+    { id: 'my_systems', label: 'أنظمتي', icon: LayoutGrid },
     { id: 'settings', label: 'الإعدادات', icon: Settings },
   ];
 

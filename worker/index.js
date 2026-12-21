@@ -683,6 +683,21 @@ async function handleSync(request, env) {
           deletedTransactionIds: delTx,
         };
       })(),
+      mySystems: (() => {
+        const prevS = existingData.mySystems || null;
+        const incS = body.mySystems || null;
+        if (!prevS && !incS) return null;
+        if (body.forceWipe) {
+          return { items: [], deletedIds: [] };
+        }
+        const delSys = Array.from(
+          new Set([...(prevS?.deletedIds || []), ...(incS?.deletedIds || [])])
+        );
+        return {
+          items: mergeItemsById(prevS?.items || [], incS?.items || [], delSys),
+          deletedIds: delSys,
+        };
+      })(),
       whatsappSettings: (() => {
         const exW = existingData.whatsappSettings || null;
         const inW = body.whatsappSettings || null;
@@ -734,6 +749,7 @@ async function handleSync(request, env) {
           updatedAt: existingData.updatedAt,
           dailySystem: payload.dailySystem,
           prayerSettings: payload.prayerSettings,
+          mySystems: payload.mySystems,
         });
       }
       return jsonResponse({

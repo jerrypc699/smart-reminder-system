@@ -7,7 +7,8 @@ import {
   Settings,
   Sparkles,
   Award,
-  Wallet
+  Wallet,
+  LayoutGrid
 } from 'lucide-react';
 
 interface MobileBottomNavProps {
@@ -43,6 +44,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       icon: Film,
       badge: scheduledAudiosCount > 0 ? scheduledAudiosCount : undefined,
     },
+    { id: 'my_systems', label: 'أنظمتي', icon: LayoutGrid },
     { id: 'settings', label: 'الإعدادات', icon: Settings },
   ];
 
@@ -52,7 +54,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         aria-label="شريط التنقل السفلي للهاتف"
         className="pointer-events-auto max-w-md mx-auto mb-1.5 rounded-2xl lux-dock px-1 py-1.5"
       >
-        <div className="grid grid-cols-8 items-center">
+        <div className="flex items-center overflow-x-auto scrollbar-none gap-0.5">
           {primaryTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -61,7 +63,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className="relative flex flex-col items-center justify-center h-[52px] rounded-xl transition-all cursor-pointer select-none"
+                className="relative flex flex-col items-center justify-center h-[52px] min-w-[46px] flex-1 shrink-0 rounded-xl transition-all cursor-pointer select-none px-0.5"
               >
                 <div className="relative">
                   <div

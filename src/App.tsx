@@ -5,6 +5,7 @@ import { PrayerTimesView } from './components/PrayerTimesView';
 import { TasksView } from './components/TasksView';
 import { MasroufiView } from './components/MasroufiView';
 import { AthkarView } from './components/AthkarView';
+import { MySystemsView } from './components/MySystemsView';
 import { DailySystemView } from './components/DailySystemView';
 import { SettingsView } from './components/SettingsView';
 import { AudioSchedulerView } from './components/AudioSchedulerView';
@@ -49,6 +50,7 @@ import { notificationService } from './services/notificationService';
 import { appPersistenceService } from './services/appPersistenceService';
 import { athkarStorageService } from './services/athkarStorageService';
 import { masroufiService } from './services/masroufiService';
+import { mySystemsService } from './services/mySystemsService';
 
 const PRAYER_SETTINGS_KEY = 'smart_reminder_prayer_settings_v1';
 const AUDIO_SETTINGS_KEY = 'smart_reminder_audio_settings_v1';
@@ -261,6 +263,9 @@ export function App() {
       if (cloudData.masroufi) {
         masroufiService.mergeFromCloud(cloudData.masroufi);
       }
+      if (cloudData.mySystems) {
+        mySystemsService.mergeFromCloud(cloudData.mySystems);
+      }
       if (cloudData.whatsappSettings) {
         const localWa: any = whatsappService.getSettings();
         const remoteWa: any = cloudData.whatsappSettings;
@@ -399,6 +404,9 @@ export function App() {
         }
         if (freshCloud.masroufi) {
           masroufiService.mergeFromCloud(freshCloud.masroufi);
+        }
+        if (freshCloud.mySystems) {
+          mySystemsService.mergeFromCloud(freshCloud.mySystems);
         }
         if (freshCloud.whatsappSettings) {
           whatsappService.saveSettings(freshCloud.whatsappSettings, true);
@@ -754,10 +762,12 @@ export function App() {
       }
 
       // 3. TTS MODE (Default): Play chime then speak the task name prominently
-      if (audioSettings.enableTts) {
+      if (effectiveAudioMode === 'tts' || audioSettings.enableTts) {
+        const resolvedTaskId = params.taskId || task?.id;
         audioService.speakTaskAlert(taskTitle || task?.title || 'عمل', voiceMsg, {
           volume: audioSettings.masterVolume,
           playChimeFirst: true,
+          dedupeKey: resolvedTaskId ? `task_tts_${resolvedTaskId}` : undefined,
         });
       } else {
         audioService.playDoctorTaskAlert(audioSettings.masterVolume);
@@ -884,6 +894,18 @@ export function App() {
         return;
       }
       recentMediaTriggersRef.current.set(dedupeKey, nowMs);
+
+      // Handle Native Android Task TTS Alarm tap/launch ("نطق اسم المهمة")
+      if (params.actionType === 'task_tts') {
+        const taskId = params.taskId || params.scheduledId?.replace('task_tts_pre_', '').replace('task_tts_snooze_', '').replace('task_tts_', '');
+        handleTriggerTaskVoiceAlert({
+          taskId,
+          title: params.title,
+          voiceMessage: params.description,
+          audioMode: 'tts',
+        });
+        return;
+      }
 
       // Handle Task with Attached Video or Audio / Custom Media Alarm
       if (params.taskId || params.actionType === 'task_video' || params.actionType === 'task_media') {
@@ -1887,6 +1909,8 @@ export function App() {
         )}
 
         {activeTab === 'athkar' && <AthkarView />}
+
+        {activeTab === 'my_systems' && <MySystemsView />}
 
         {activeTab === 'settings' && (
           <SettingsView

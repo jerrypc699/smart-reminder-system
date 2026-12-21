@@ -14,13 +14,16 @@ import {
   ArrowLeft,
   Film,
   MessageCircle,
-  Wallet
+  Wallet,
+  LayoutGrid,
+  ExternalLink
 } from 'lucide-react';
 import { Task, PrayerInfo, PrayerSettings, TaskPriority, TaskCategory } from '../types';
 import { audioService } from '../services/audioService';
 import { VoiceTaskModal } from './VoiceTaskModal';
 import { dailySystemService, calculateScore, isMinDay, formatDateKey } from '../services/dailySystemService';
 import { masroufiService } from '../services/masroufiService';
+import { mySystemsService, type LinkedSystemItem } from '../services/mySystemsService';
 
 interface DashboardProps {
   prayerTimes: PrayerInfo[];
@@ -56,6 +59,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [quickCategory, setQuickCategory] = useState<TaskCategory>('work');
   const [isVoiceModalOpen, setIsVoiceModalOpen] = useState(false);
   const [dashboardGreeting, setDashboardGreeting] = useState('');
+  const [mySystems, setMySystems] = useState<LinkedSystemItem[]>(() => mySystemsService.getSystems());
+
+  useEffect(() => {
+    setMySystems(mySystemsService.getSystems());
+    return mySystemsService.subscribe(setMySystems);
+  }, []);
 
   // Typing animation for executive greeting
   useEffect(() => {
@@ -389,6 +398,42 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
                 <ArrowLeft className="w-4 h-4 text-amber-400 group-hover:-translate-x-1 transition-transform shrink-0" strokeWidth={1.75} />
               </button>
+
+              {/* My Systems Shortcut */}
+              <div className="w-full p-3 rounded-2xl lux-well border border-[var(--lux-border)] hover:border-[var(--lux-accent-border)] transition-all space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('my_systems')}
+                  className="w-full flex items-center justify-between cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-[var(--lux-accent-soft)] border border-[var(--lux-accent-border)] flex items-center justify-center shrink-0">
+                      <LayoutGrid className="w-4 h-4 text-[var(--lux-accent)]" strokeWidth={1.9} />
+                    </div>
+                    <div className="text-right min-w-0">
+                      <div className="text-xs font-bold text-[var(--lux-ink)] group-hover:text-[var(--lux-accent)] transition-colors">
+                        أنظمتي
+                      </div>
+                      <span className="text-[10px] text-[var(--lux-ink-muted)] block truncate mt-0.5 tabular-nums">
+                        {mySystems.length} {mySystems.length === 1 ? 'نظام مرتبط' : 'أنظمة مرتبطة'} • وصول سريع
+                      </span>
+                    </div>
+                  </div>
+                  <ArrowLeft className="w-4 h-4 text-[var(--lux-accent)] group-hover:-translate-x-1 transition-transform shrink-0" strokeWidth={1.75} />
+                </button>
+
+                {mySystems[0] && (
+                  <a
+                    href={mySystems[0].url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[var(--lux-accent-soft)] border border-[var(--lux-accent-border)] text-[11px] font-bold text-[var(--lux-accent)] hover:brightness-95 transition-all"
+                  >
+                    <span className="truncate">فتح {mySystems[0].name} مباشرة</span>
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+                  </a>
+                )}
+              </div>
             </div>
           </div>
 

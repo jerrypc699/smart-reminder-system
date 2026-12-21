@@ -1,4 +1,5 @@
 import { Task, Employee, ScheduledMedia, PrayerSettings, AudioSettings, StoredMediaMeta, WhatsAppGlobalSettings, MasroufiCloudState } from '../types';
+import type { MySystemsCloudState } from './mySystemsService';
 import { upload } from '@vercel/blob/client';
 import { getApiUrl } from '../config/api';
 
@@ -13,6 +14,7 @@ export interface CloudSyncPayload {
   dailySystem?: any;
   athkar?: any;
   masroufi?: MasroufiCloudState;
+  mySystems?: MySystemsCloudState;
   updatedAt?: string;
   sourceDevice?: string;
   deletedTaskIds?: string[];
@@ -193,6 +195,16 @@ class VercelCloudSyncService {
         masroufiService.mergeFromCloud(data.masroufi);
       } catch (masroufiErr) {
         console.warn('Failed to apply cloud masroufi:', masroufiErr);
+      }
+    }
+
+    // Sync My Systems (linked external systems) State
+    if (data.mySystems) {
+      try {
+        const { mySystemsService } = await import('./mySystemsService');
+        mySystemsService.mergeFromCloud(data.mySystems);
+      } catch (sysErr) {
+        console.warn('Failed to apply cloud mySystems:', sysErr);
       }
     }
 
@@ -469,6 +481,67 @@ class VercelCloudSyncService {
   }
 
   /**
+   * Fast, lightweight (~1 KB) delta push exclusively for My Systems links
+   */
+  public pushMySystemsDelta(mySystemsSnapshot?: MySystemsCloudState): Promise<boolean> {
+    if (typeof window === 'undefined') return Promise.resolve(false);
+    return this.enqueuePush(async () => {
+      if (!this.hasFetchedOnce) {
+        try {
+          await this.fetchFromCloud(true);
+        } catch {}
+      }
+
+      try {
+        const { mySystemsService } = await import('./mySystemsService');
+        const freshSystems = mySystemsSnapshot || mySystemsService.exportForCloud();
+
+        this.isPushing = true;
+        const res = await fetch(getApiUrl('/api/sync?compact=1'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+          body: JSON.stringify({
+            mySystems: freshSystems,
+            sourceDevice:
+              typeof navigator !== 'undefined' && navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
+          }),
+        });
+        this.isPushing = false;
+
+        if (!res.ok) {
+          this.hasDirtyLocalChanges = true;
+          return false;
+        }
+        this.hasDirtyLocalChanges = false;
+        const result = await res.json();
+
+        const returnedSystems = result?.mySystems || result?.data?.mySystems;
+        if (returnedSystems) {
+          mySystemsService.mergeFromCloud(returnedSystems);
+          if (this.lastPayload) {
+            this.lastPayload = {
+              ...this.lastPayload,
+              mySystems: mySystemsService.exportForCloud(),
+              updatedAt: result.updatedAt || this.lastPayload.updatedAt,
+            };
+          }
+        }
+        if (result?.updatedAt) {
+          this.lastKnownUpdate = result.updatedAt;
+        }
+        return true;
+      } catch (err) {
+        this.isPushing = false;
+        this.hasDirtyLocalChanges = true;
+        console.warn('pushMySystemsDelta warning:', err);
+        return false;
+      }
+    });
+  }
+
+  /**
    * Push the entire unified state (tasks, employees, scheduledMedia, dailySystem, etc.)
    * safely gathered from local stores, preventing any partial overwrite.
    */
@@ -487,6 +560,7 @@ class VercelCloudSyncService {
       const { athkarStorageService } = await import('./athkarStorageService');
       const { whatsappService } = await import('./whatsappService');
       const { masroufiService } = await import('./masroufiService');
+      const { mySystemsService } = await import('./mySystemsService');
       const { prayerService } = await import('./prayerService');
 
       const tasks = partial?.tasks || taskService.getTasks();
@@ -497,6 +571,7 @@ class VercelCloudSyncService {
       const athkar = partial?.athkar || athkarStorageService.exportState();
       const whatsappSettings = partial?.whatsappSettings || whatsappService.getSettings();
       const masroufi = partial?.masroufi || masroufiService.exportForCloud();
+      const mySystems = partial?.mySystems || mySystemsService.exportForCloud();
       const currentPrayerSettings = partial?.prayerSettings || prayerService.getSettings();
       let currentAudioSettings = partial?.audioSettings;
       if (!currentAudioSettings) {
@@ -536,6 +611,7 @@ class VercelCloudSyncService {
         dailySystem,
         athkar,
         masroufi,
+        mySystems,
         whatsappSettings,
         prayerSettings: currentPrayerSettings,
         audioSettings: currentAudioSettings,
@@ -716,6 +792,7 @@ class VercelCloudSyncService {
       const { whatsappService } = await import('./whatsappService');
       const { dailySystemService } = await import('./dailySystemService');
       const { athkarStorageService } = await import('./athkarStorageService');
+      const { mySystemsService } = await import('./mySystemsService');
       const { prayerService } = await import('./prayerService');
 
       // Also upload any Athkar videos that don't have a cloudUrl yet (e.g. added offline on mobile)
@@ -762,6 +839,7 @@ class VercelCloudSyncService {
         dailySystem: dailySystemService.exportForCloud(),
         athkar: athkarStorageService.exportState(),
         masroufi: masroufiService.exportForCloud(),
+        mySystems: mySystemsService.exportForCloud(),
         deletedTaskIds,
         deletedEmployeeIds,
         deletedScheduledIds,

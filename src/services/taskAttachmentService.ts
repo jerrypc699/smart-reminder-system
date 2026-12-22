@@ -182,6 +182,28 @@ class TaskAttachmentService {
     const isVideo = (att.type && att.type.startsWith('video/')) || /\.(mp4|mov|webm|m4v|mkv|3gp|avi)$/i.test(att.name);
     const resolvedMime = att.type || inferMimeFromName(att.name);
     const isPdf = resolvedMime === 'application/pdf' || /\.pdf$/i.test(att.name);
+
+    // On Web (non-Android native), if it's a PDF/office file with a cloudUrl,
+    // open synchronously inside the click gesture so popup blockers never block it.
+    if (!NativeAlarmService.isAndroidNative() && !isImage && !isVideo && att.cloudUrl) {
+      const cachedUrl = this.urlCache.get(att.id);
+      const targetUrl = cachedUrl || att.cloudUrl;
+      const win = window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      if (!win) {
+        const link = document.createElement('a');
+        link.href = targetUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        if (!isPdf) {
+          link.download = att.name;
+        }
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+      return;
+    }
+
     const rawLocalBlob = await this.getAttachmentBlob(att.id);
     const localBlob =
       rawLocalBlob && rawLocalBlob.type !== resolvedMime
@@ -190,7 +212,7 @@ class TaskAttachmentService {
     const url = localBlob ? URL.createObjectURL(localBlob) : att.cloudUrl;
 
     if (!url) {
-      alert('تعذر العثور على هذا الملف محلياً أو في السحابة.');
+      alert('هذا الملف غير مرفوع للسحابة بعد وموجود محليًا فقط على الجهاز الذي أُضيف منه. افتح التطبيق على نفس الجهاز واضغط مزامنة لرفعه.');
       return;
     }
 

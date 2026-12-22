@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { Play, Download, X, Film, CheckCircle2, AlertCircle } from 'lucide-react';
 import { formatAttachmentSize } from '../services/taskAttachmentService';
 
@@ -18,8 +18,10 @@ interface VideoPlayerModalProps {
 
 export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({ video, onClose }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
+    setHasError(false);
     if (video && videoRef.current) {
       videoRef.current.currentTime = 0;
       videoRef.current.play().catch(() => {
@@ -75,17 +77,28 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({ video, onClo
         </div>
 
         {/* Video Player Display */}
-        <div className="relative rounded-2xl overflow-hidden bg-black border border-emerald-500/30 shadow-inner flex items-center justify-center max-h-[58vh]">
-          <video
-            ref={videoRef}
-            src={video.url}
-            controls
-            autoPlay
-            playsInline
-            className="w-full max-h-[55vh] object-contain rounded-2xl"
-          >
-            متصفحك لا يدعم تشغيل الفيديو مباشرة.
-          </video>
+        <div className="relative rounded-2xl overflow-hidden bg-black border border-emerald-500/30 shadow-inner flex items-center justify-center max-h-[58vh] min-h-[180px]">
+          {hasError ? (
+            <div className="p-6 text-center space-y-2 max-w-md">
+              <AlertCircle className="w-8 h-8 text-rose-400 mx-auto" />
+              <p className="text-sm font-bold text-white">تعذر تشغيل الفيديو</p>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                الرابط غير متاح على السحابة (قد يكون رابطًا قديمًا محذوفًا أو لم يُرفع من الجهاز الأصلي بعد). يرجى إعادة رفع الفيديو.
+              </p>
+            </div>
+          ) : (
+            <video
+              ref={videoRef}
+              src={video.url}
+              controls
+              autoPlay
+              playsInline
+              onError={() => setHasError(true)}
+              className="w-full max-h-[55vh] object-contain rounded-2xl"
+            >
+              متصفحك لا يدعم تشغيل الفيديو مباشرة.
+            </video>
+          )}
         </div>
 
         {/* Hardware Alarm Notice */}

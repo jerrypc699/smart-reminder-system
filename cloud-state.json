@@ -1718,38 +1718,7 @@
     "metaAccessToken": "",
     "webhookUrl": "",
     "webhookSecret": "",
-    "savedContacts": [
-      {
-        "id": "wa_contact_1795251856390",
-        "name": "Alwala Transport",
-        "phone": "201060957780"
-      },
-      {
-        "id": "wa_contact_1795251584360",
-        "name": "احمد الجيار طاقه",
-        "phone": "201018282280"
-      },
-      {
-        "id": "wa_contact_1794858958538",
-        "name": "حبيبى",
-        "phone": "201066613188"
-      },
-      {
-        "id": "wa_contact_1794806508354",
-        "name": "اسامه ادارى القاهره",
-        "phone": "201022696509"
-      },
-      {
-        "id": "wa_contact_1794806431352",
-        "name": "اسامه",
-        "phone": "201012747513"
-      },
-      {
-        "id": "wa_contact_1794805777656",
-        "name": "محمد عزيز شطا",
-        "phone": "201028376154"
-      }
-    ]
+    "savedContacts": []
   },
   "dailySystem": {
     "days": {
@@ -2617,6 +2586,38 @@
         },
         "customValues": {},
         "customNotes": {}
+      },
+      "2026-12-22": {
+        "date": "2026-12-22",
+        "prayers": {
+          "fajr": 0,
+          "dhuhr": 0,
+          "asr": 0,
+          "maghrib": 0,
+          "isha": 0
+        },
+        "adhkar": {
+          "sabah": false,
+          "masaa": false,
+          "nawm": false,
+          "dua": false
+        },
+        "quran": 0,
+        "sport": 0,
+        "study": 0,
+        "sleep": 0,
+        "water": 0,
+        "food": false,
+        "weight": "",
+        "tasks": [],
+        "dismissedTaskIds": [],
+        "notes": {
+          "good": "",
+          "block": "",
+          "tomorrow": ""
+        },
+        "customValues": {},
+        "customNotes": {}
       }
     },
     "months": {},
@@ -2643,118 +2644,15 @@
     }
   },
   "athkar": {
-    "customAthkar": [
-      {
-        "category": "custom",
-        "title": "دخول",
-        "text": "دخول",
-        "count": 1,
-        "id": "custom-dhikr-1794462832067-oumb",
-        "isCustom": true
-      },
-      {
-        "category": "custom",
-        "title": "ذكر بدايه اليوم",
-        "text": "اللهم احفظ مصر",
-        "count": 1,
-        "id": "custom-dhikr-1794462271619-8su2",
-        "isCustom": true
-      },
-      {
-        "category": "custom",
-        "title": "ادعيه ، للقبول",
-        "text": "دخلت عليك بحسن القبول ؛ وختمت فمك بختم الرسول؛\n\n انا احكى وانت تسمع ما اقول ؛\n \nالله اكبر ، الله أكبر ، الله اكبر",
-        "count": 3,
-        "reward": "عند دخول اجتماع هام",
-        "id": "custom-dhikr-1794374575688-bs2r",
-        "isCustom": true
-      },
-      {
-        "category": "custom",
-        "title": "دخول المسجد",
-        "text": "اللهم تقبل",
-        "count": 1,
-        "id": "custom-dhikr-1795256896347-ial4",
-        "isCustom": true
-      },
-      {
-        "category": "custom",
-        "title": "دخول اى مكان",
-        "text": "اللهم افتح ابواب رحمتك",
-        "count": 1,
-        "id": "custom-dhikr-1795280252885-zdsl",
-        "isCustom": true
-      }
-    ],
-    "favorites": [
-      "custom-dhikr-1794374575688-bs2r",
-      "m_kursi",
-      "m_asbahna",
-      "m_sayyid",
-      "m_bika",
-      "m_hayy",
-      "m_afiyah"
-    ],
-    "totalTasbeeh": 210,
+    "customAthkar": [],
+    "favorites": [],
+    "totalTasbeeh": 0,
     "dailyTasbeeh": {
       "count": 0,
-      "date": "2026-11-22"
+      "date": "2026-12-23"
     },
     "customPresets": [],
-    "progress": {
-      "m_kursi": 1,
-      "m_ikhlas": 3,
-      "m_asbahna": 1,
-      "m_sayyid": 1,
-      "m_bika": 1,
-      "m_hayy": 1,
-      "m_afiyah": 1,
-      "m_badani": 3,
-      "m_bismillahi": 3,
-      "m_radeetu": 3,
-      "m_hasbi": 7,
-      "m_subhan_khalqihi": 3,
-      "m_subhan_100": 100,
-      "m_tahlil_100": 100,
-      "e_kursi": 1,
-      "e_baqarah": 1,
-      "e_ikhlas": 3,
-      "e_amsayna": 1,
-      "e_sayyid": 1,
-      "e_kalimat": 3,
-      "e_bismillahi": 3,
-      "e_radeetu": 3,
-      "p_istighfar": 1,
-      "p_tahlil": 1,
-      "p_tasbeeh_33": 1,
-      "p_kursi_salah": 1,
-      "p_shukr": 1,
-      "s_bismika": 1,
-      "s_qul": 3,
-      "s_adhabak": 3,
-      "s_amutu": 1,
-      "w_ahyana": 1,
-      "w_la_ilaha": 1,
-      "wk_ajz": 1,
-      "wk_sahl": 1,
-      "wk_rizq": 3,
-      "wk_tawakkul": 1,
-      "wk_kaffarah": 1,
-      "d_yunus": 3,
-      "d_hasbuna": 7,
-      "d_kurab": 1,
-      "d_hamm": 1,
-      "r_fatihah": 3,
-      "r_adhhib": 3,
-      "r_arqeeka": 3,
-      "r_audhu": 7,
-      "q_hasanah": 1,
-      "q_sharh": 1,
-      "q_muqallib": 3,
-      "q_huda": 1,
-      "custom-dhikr-1794462271619-8su2": 1,
-      "custom-dhikr-1794374575688-bs2r": 3
-    },
+    "progress": {},
     "floatingSettings": {
       "enabled": true,
       "intervalMinutes": 15,
@@ -2763,7 +2661,7 @@
       "position": "bottom-right"
     }
   },
-  "updatedAt": "2026-11-22T17:48:59.381Z",
+  "updatedAt": "2026-12-23T06:22:00.966Z",
   "seeded": true,
   "prayerSettings": {
     "cityName": "القاهرة",
@@ -2788,48 +2686,10 @@
     "enableSoundEffects": true,
     "soundMuted": false
   },
-  "deletedTaskIds": [
-    "task-2",
-    "task-1",
-    "task-3",
-    "task-1795251916452-xx79w",
-    "task-1795351430499-34yd9",
-    "task-1795316896411-v1ljp"
-  ],
-  "deletedEmployeeIds": [
-    "emp-2",
-    "emp-3",
-    "emp-1",
-    "emp-1794720293116-yh55"
-  ],
-  "deletedScheduledIds": [
-    "sched_media_1794426111209_rs5e",
-    "sched_media_1794773148917_744m",
-    "sched_media_1794811975434_2t0o",
-    "sched_media_1794806826690_3lpo"
-  ],
-  "deletedMediaIds": [
-    "/audio/abdulbasit.mp3",
-    "/audio/mishary.mp3",
-    "/audio/takbeerat.mp3",
-    "/audio/makkah.mp3",
-    "/audio/dr_abdelaziz_call.mp3",
-    "/audio/dr_abdelaziz_clinic_alert.mp3",
-    "/audio/dr_abdelaziz_task_alert.mp3",
-    "/audio/dr_abdelaziz_welcome.mp3",
-    "/audio/dr_abdelaziz_pre_azan.mp3",
-    "media_1794254117528_te8vb",
-    "media_1793970805634_o92fl",
-    "media_1794287719549_hkw3n",
-    "media_1794287700702_c2gjj",
-    "media_1794811958262_98r0e",
-    "media_1794811952774_lrlgr",
-    "media_1794744469799_zp1eq"
-  ],
-  "deletedHabitIds": [
-    "ca_1794860540699_ocfw",
-    "ca_1794860692985_cv10",
-    "ch_1794860163532_k3vu"
-  ],
+  "deletedTaskIds": [],
+  "deletedEmployeeIds": [],
+  "deletedScheduledIds": [],
+  "deletedMediaIds": [],
+  "deletedHabitIds": [],
   "sourceDevice": "PC"
 }
